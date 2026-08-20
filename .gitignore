@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# RL 环境与产出
+models/*.pt
+models/*.onnx
+logs/
+wandb/
+LLM_obs/
+sanity_check/
+*.log
+
+# 数据
+*.npz
+*.npy
+*.csv
+
+# 参考仓库（可重克隆，不入库）
+external/
+
+# 编辑器
+.vscode/
+.idea/
+
+# 系统
+.DS_Store
+
+# in_hand 记录
+in_hand/
+
+# 文档（不入库）
+PROGRESS.md
+docs/archive
+
+# 本地权限/设置
+.claude/settings.local.json
+
+# 虚拟环境
+rl_env/
+*.venv/

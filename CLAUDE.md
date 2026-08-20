@@ -1,0 +1,105 @@
+# CLAUDE.md — G1D 机械臂 Isaac RL 工作空间
+
+> 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
+> **开发阶段背景只维护本文件，README 到最终交付时才写。**
+> **当前状态**：项目骨架已搭建，需求待通过 `/grill-with-docs` 明确后填充具体内容。
+
+## 文档索引
+
+| 文档 | 说明 |
+|------|------|
+| [PROGRESS.md](PROGRESS.md) | **开发进度日志 + Todo**（新对话先读这个 + 本文件） |
+| [docs/CONTEXT.md](docs/CONTEXT.md) | **术语表 + 决策记录**（grill 后填） |
+| [docs/RL_knowledge_base.md](docs/RL_knowledge_base.md) | **开源知识库**（调研纪要：参考实现/资产来源/待决问题） |
+| [external/unitree_rl_lab/README.md](external/unitree_rl_lab/README.md) | 参考仓库官方说明（Isaac Lab 框架） |
+
+> **使用分层**：日常高频用根目录 CLAUDE.md + PROGRESS.md；查阅型文档进 `docs/`，需要时按索引查。
+
+## 项目结构
+
+```
+G1D_Arm_isaac_RL_ws/
+├── CLAUDE.md               # 开发期背景（会话必读）
+├── PROGRESS.md             # 进度日志 + Todo（交接必读）
+├── .gitignore              # external/、PROGRESS.md、logs/ 等不入库
+├── docs/                   # 低频查阅型文档
+│   ├── CONTEXT.md          # 术语表 + 决策（grill 后填充）
+│   └── adr/                # 架构决策记录
+├── src/
+│   └── g1d_rl/             # Isaac Lab 环境包（可 pip 编辑安装，参照 unitree_rl_lab）
+│       ├── __init__.py
+│       ├── assets/robots/  # G1D 机械臂 URDF/USD 资产配置
+│       ├── tasks/          # Gym 环境注册
+│       │   └── manipulation/   # 操控任务（单臂）
+│       │       ├── mdp/    # 观测/奖励/终止/事件
+│       │       ├── agents/ # rsl_rl PPO 超参
+│       │       ├── imitations/ # 行为克隆/模仿参考（可选）
+│       │       └── *_env_cfg.py  # 任务环境配置
+│       ├── utils/          # 导出部署配置等工具
+│       ├── train/          # 训练相关辅助
+│       ├── eval/           # 评估/可视化
+│       └── deploy/         # ONNX 导出 / ROS2 部署
+├── config/                 # 环境/任务配置
+├── scripts/                # train.sh / play.sh / setup_env.sh
+├── models/                 # 训练产出 policy
+├── logs/                   # 训练日志
+└── external/               # 参考仓库（不入库，可重克隆）
+    └── unitree_rl_lab/     # 宇树官方 Isaac Lab RL 框架（已 clone）
+```
+
+> **包命名**：Isaac Lab 用 `gym.register` + `import_packages` 发现任务，因此包必须可导入。
+> `src/g1d_rl/` 是真正的 python 包，通过 `src/g1d_rl/pyproject.toml` 可编辑安装（参照 unitree_rl_lab 的 `source/unitree_rl_lab/`）。
+
+## 技术栈（对照参考项目）
+
+| 项 | 参考项目(G1D_Arm_RL_ws) | 本项目 |
+|----|------------------------|--------|
+| 物理引擎 | MuJoCo (CPU) | **Isaac Sim / Isaac Lab** (GPU) |
+| 参考框架 | unitree_rl_mjlab | **unitree_rl_lab** |
+| RL 训练 | SB3 (PPO) | **rsl_rl (PPO) via Isaac Lab** |
+| Python | 3.10 (venv rl_env) | 3.10 (**conda env_isaaclab**) |
+| GPU | RTX 4060 Ti 8GB | RTX 4060 Ti 8GB |
+
+## 环境（Isaac Lab 安装要点，详见 external/unitree_rl_lab/README.md）
+
+- **Isaac Lab**：按官方安装指南装（IsaacSim + IsaacLab），用 conda 环境 `env_isaaclab`。
+- **unitree_rl_lab**：本仓库已 clone 到 `external/unitree_rl_lab`，需在激活 isaaclab 环境后安装：
+  ```bash
+  conda activate env_isaaclab
+  cd external/unitree_rl_lab
+  ./unitree_rl_lab.sh -i   # pip install -e source/unitree_rl_lab
+  ```
+- **机器人描述**：G1D 机械臂需要 URDF/USD；
+  - Method 1：unitree 官方 USD（`unitree_model`，HuggingFace）
+  - Method 2（推荐，IsaacSim≥5.0）：`unitree_ros` 的 URDF
+  - 具体 G1D 资产路径与配置待 grill 明确需求后填入 `src/g1d_rl/assets/robots/`
+- ⚠️ **GPT 确认**：本机暂无 isaaclab 安装、无 conda env；需要先装 Isaac Lab（GPU RTX 4060 Ti 8GB 显存偏小，训练规模需留意）。
+
+## 训练/回放（对齐 unitree_rl_lab 的 scripts/rsl_rl）
+
+```bash
+# 激活 isaaclab 环境（含 unitree_rl_lab）
+conda activate env_isaaclab
+
+# 列出可用任务
+./unitree_rl_lab.sh -l
+# 或本项目脚本
+bash scripts/train.sh --list
+
+# 训练（headless）
+bash scripts/train.sh --task XXX   # = python scripts/rsl_rl/train.py --headless --task XXX
+
+# 回放/推理
+bash scripts/play.sh --task XXX
+
+# 真机部署 / sim2sim，见 external/unitree_rl_lab/README.md（Deploy 章节）
+```
+
+> 项目自己的便捷脚本放 `scripts/`；框架官方脚本直接用 `external/unitree_rl_lab/scripts/`。
+
+## 开发注意
+
+- **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
+- **需求先明确（当前阶段）**：项目刚搭骨架，具体任务（obs / reward / 动作空间 / 目标采样 / 部署链路）尚未定，**先走 `/grill-with-docs` 明确需求**，再填充 env_cfg 与 mdp。
+- **参考仓库不入库**：`external/` 可重克隆，改 frameworks 应回上游。
+- **代码风格**：python 遵循 [pyproject.toml](src/g1d_rl/pyproject.toml) 的 isort/black + flake8 约定（对齐 unitree_rl_lab）。
