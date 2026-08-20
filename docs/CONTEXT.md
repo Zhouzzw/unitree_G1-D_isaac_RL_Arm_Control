@@ -1,25 +1,45 @@
-# CONTEXT.md — G1D 机械臂 Isaac 项目 术语表 + 决策
+# CONTEXT.md — G1D 机械臂 Isaac 项目
 
-> **用途**：记录领域术语表与关键架构/训练决策（ADR）。
-> **当前状态**：项目需求尚未明确。此文档将在 `/grill-with-docs` 之后填充。
-> 决策记录规范参照参考项目：每项决策带日期、背景、选择、替代方案、影响。
+G1D 机械臂（G1 人形左臂，单臂使用）的 Isaac Lab 强化学习训练项目。首个训练任务是在仿真内复刻 mujoco 参考项目（G1D_Arm_RL_ws）的 reaching 任务，跑通 rsl_rl PPO 训练管线并收敛。
 
----
+## Language
 
-## 术语表
+**G1D 左臂**:
+G1 人形机器人的左臂独立作为单臂使用（固定在底座上），7 自由度，末端带软性灵巧手。是项目的被控对象。
+_Avoid_：机械臂（太泛，未指明是单臂左臂/7自由度）
 
-_待 grill-with-docs 后填充（如：obs / reward / 动作空间 / 目标采样 / sim2sim / sim2real 等）。_
+**Reaching 任务**:
+策略驱动末端执行器到位（同时满足位置与姿态容差）到达随机目标位姿的操控任务。首版唯一任务。
+_Avoid_：到位任务、reach（英文名只用做 gym id 前缀）
 
-## 决策记录
+**到位判据**:
+判定"一次到位成功"的条件：末端位置误差 < 3cm 且姿态误差（四元数最短旋转角）< 5°。从参考项目继承，作为训练的稀疏成功信号与验收指标。
+_Avoid_：成功条件、success（英文名 success flag 可用，判据本身用中文称谓）
 
-_待 grill-with-docs 后填充（编号决策，如参考项目 CONTEXT.md 的 21 项决策）。_
+**目标采样**:
+每个 episode 开始，在相对底座（左臂朝向区）的限定区间内随机采样目标位姿（位置 x/y/z + 姿态 theta/roll）。目标是"随机目标"，非固定目标。
+_Avoid_：目标生成
 
-## 环境与资源
+**Δq 增量动作空间**:
+策略输出的动作是关节位置增量（Δq），而非绝对角度。增量经 PD 位置控制器执行，单步增量受上限 dq_max 约束。从参考项目继承。
+_Avoid_：增量控制（动作空间与控制器是两层概念）、角度控制
 
-| 项 | 值 | 备注 |
-|----|----|------|
-| GPU | RTX 4060 Ti 8GB | 显存偏小，训练规模需评估 |
-| 物理引擎 | Isaac Sim / Isaac Lab (GPU) | 与参考项目 MuJoCo 不同 |
-| RL 框架 | rsl_rl (PPO) via Isaac Lab | unitree_rl_lab 采用 |
-| 参考框架 | unitree_rl_lab | `external/unitree_rl_lab` |
-| 参考空间 | G1D_Arm_RL_ws (MuJoCo) | 本项目的"前身"，顶层组织仿照 |
+**目标位姿观测表示（四元数）**:
+观测中用完整四元数（分量归一化到 w>0，消除 q/-q 双覆盖）表示末端位姿与目标位姿，姿态误差用四元数最短旋转角计算（无万向锁）。从参考项目继承。
+_Avoid_：欧拉角（有万向锁）、旋转矩阵
+
+**sim2real 迁移**:
+仿真训练（Isaac）的策略迁移到真机（NX/ROS2）执行的过程。本项目的最终目标，但部署链路属第二里程碑。
+_Avoid_：真机部署（sim2real 包含训练侧的对齐策略，部署只是执行侧的一部分）
+
+**域随机化（Domain Randomization, DR）**:
+训练期向物理参数/观测注入随机性与噪声，提升策略对真机差异的鲁棒性。首版不做（基础 reaching 全量复刻范围外），但术语与开关在配置中预留。
+
+**部署链路**:
+Isaac 训练 → ONNX 导出 → ROS2 节点（rl_policy_node）→ 真机/NX 执行的完整落地通道。第二里程碑范围。
+
+## 决策记录索引
+
+见 [docs/adr/](docs/adr/)：
+- [0001-基于-unitree_rl_lab-自建-manipulation.md](docs/adr/0001-基于-unitree_rl_lab-自建-manipulation.md)
+- [0002-资产复用参考项目-mesh.md](docs/adr/0002-资产复用参考项目-mesh.md)
