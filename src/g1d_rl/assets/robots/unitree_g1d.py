@@ -23,7 +23,8 @@ from isaaclab.assets import ArticulationCfg
 from isaaclab.sim import UsdFileCfg, PhysicsMaterialCfg  # UsdFileCfg≈sim_utils.UsdFileCfg
 from isaaclab.actuators import ImplicitActuatorCfg
 
-# TODO(zero-resource): mesh(STL) → USD 转换后填入真实路径（见 ADR 0002 / README.md）
+# 单臂 USD 产物：由 g1d/convert_arm_to_usd.py 在 Isaac 环境装配生成
+#   （源：g1d/g1_left_arm.xml + g1d/meshes/*.STL，STL 已 gitignore，见 g1d/README.md）
 G1D_ARM_USD_PATH = "assets/robots/g1d/g1d_left_arm.usd"
 
 # 7 关节顺序（部署 left_arm_active 顺序，与参考 XML 一致）

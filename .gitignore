@@ -17,6 +17,11 @@ sanity_check/
 *.npy
 *.csv
 
+# 网格/二进制资产（不入库；来源参考项目 ~/G1D_Arm_RL_ws，需时重新复制）
+*.STL
+*.stl
+assets/robots/g1d/meshes/
+
 # 参考仓库（可重克隆，不入库）
 external/
 
