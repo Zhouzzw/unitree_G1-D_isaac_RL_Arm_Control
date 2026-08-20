@@ -18,7 +18,7 @@ class BasePPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
     max_iterations = 50000
     save_interval = 100
-    experiment_name = ""  # 与任务名一致
+    experiment_name = "G1DArm-Reach"  # 日志目录 logs/rsl_rl/<experiment_name>，与任务名一致
     empirical_normalization = False
 
     policy = RslRlPpoActorCriticCfg(

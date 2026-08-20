@@ -1,9 +1,17 @@
 """
-终止条件（Terminations）。
-
-参照 unitree_rl_lab 的 tasks/locomotion/mdp/terminations.py，
-常用终止函数（time_out、自碰撞、关节超限）在 isaaclab.envs.mdp 中现成可用。
-
-待需求明确后填充。
+终止条件（决策 13：固定 episode 时长，无提前终止，对齐参考 terminated=False）。
+仅 time_out 一项。
 """
-from isaaclab.envs.mdp import *  # noqa: F401, F403  # 复用现成终止函数
+from __future__ import annotations
+
+import torch
+
+from isaaclab.envs.mdp.terminations import time_out
+from isaaclab.managers import SceneEntityCfg
+
+__all__ = ["time_out"]
+
+
+def out_of_reach(env, asset_cfg: SceneEntityCfg, tol: float = 0.05):
+    """（预留）末端长时间远离目标提前终止——首版不用，与参考一致无提前终止。"""
+    return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)

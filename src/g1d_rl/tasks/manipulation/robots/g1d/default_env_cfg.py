@@ -1,56 +1,77 @@
 """
-G1D 机械臂任务环境配置（占位骨架）。
+G1DArm-Reach 任务环境配置（基础 reaching，决策 8/9/12/13/14 全量复刻参考项目 config.py）。
 
-参照 unitree_rl_lab 的 tasks/locomotion/robots/g1/29dof/velocity_env_cfg.py 的
-ManagerBasedRLEnv 组织方式。这是一个可编译的结构模板，具体数值/项待需求明确后填充。
+结构自底向上（对齐 unitree_rl_lab）+ 本域自建 mdp：
+    SceneCfg        场景（单臂 + 地面 + 目标可视点）
+    CommandsCfg     TargetPoseCommand（目标位姿采样，决策 14）
+    ActionsCfg      JointDeltaPositionAction（Δq 增量，决策 9）
+    ObservationsCfg 28 维（决策 12：q/dq/ee_pos/ee_quat/goal）
+    RewardsCfg      8 项（决策 13 权重直搬）
+    TerminationsCfg time_out（固定 episode，无提前终止）
+    EventCfg        关节初始化 +（push 预留，首版关）
+    G1DArmReachCfg  汇总
+    G1DArmPlayEnvCfg 回放（关随机化）
 
-结构（自底向上）：
-    SceneCfg       场景（机械臂 + 地面/目标体）
-    ActionsCfg     动作空间（如关节位置增量 Δq 或绝对角度）
-    ObservationsCfg 观测组（policy/critic）
-    RewardsCfg     奖励项
-    TerminationsCfg 终止条件
-    EventCfg       随机化事件（初始化、域随机化）
-    RobotEnvCfg    汇总（继承 ManagerBasedRLEnvCfg）
-    RobotPlayEnvCfg 回放用配置（关闭随机化）
+⚠️ 零资源阶段：全部数值与参考项目一致，但未在 Isaac Lab 运行编译。
+  mesh→USD 未做；obs/reward/action 需环境就绪后核对。
 """
+import math
+
 import isaaclab.sim as sim_utils
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.envs import ManagerBasedRLEnvCfg
-from isaaclab.managers import ObservationGroupCfg as ObsGroup
-from isaaclab.managers import ObservationTermCfg as ObsTerm
-from isaaclab.managers import RewardTermCfg as RewTerm
-from isaaclab.managers import TerminationTermCfg as DoneTerm
-from isaaclab.managers import EventTermCfg as EventTerm
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import (
+    EventTermCfg as EventTerm,
+    ObservationGroupCfg as ObsGroup,
+    ObservationTermCfg as ObsTerm,
+    RewardTermCfg as RewTerm,
+    SceneEntityCfg,
+    TerminationTermCfg as DoneTerm,
+)
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.utils import configclass
 
-from g1d_rl.assets.robots.unitree_g1d import G1D_ARM_CFG  # TODO: 资产配置待明确
+from g1d_rl.assets.robots.unitree_g1d import (
+    G1D_ARM_CFG as ROBOT_CFG,
+    G1D_JOINT_ORDER,
+)
 from g1d_rl.tasks.manipulation import mdp
+
+# --------------------------------------------------------------------------
+# 任务参数（决策 8/9/13/14，直搬参考 config.py）
+# --------------------------------------------------------------------------
+_DQ_MAX = 0.15            # 单步 Δq 上限 (rad)
+_POS_OBS_SCALE = 0.5      # obs 位置量归一化常数
+_REACH_POS_TOL = 0.03     # 到位位置容差 (m)
+_REACH_ORIENT_TOL = 0.0873  # 到位姿态容差 (rad, ~5°)
+_NEAR_TOL = 0.05          # 接近阈值 (m)
+_TARGET_X = (0.10, 0.43)
+_TARGET_Y = (0.05, 0.45)  # 左臂 Y 正区
+_TARGET_Z = (0.05, 0.35)
+_TARGET_THETA = (-1.5708, 1.5708)  # ±90° 指向
+_TARGET_ROLL = (-1.5708, 1.5708)   # ±90° 开合
+
+_EE_FRAME = "left_wrist_yaw_link"
+_CMD = "target_pose"
 
 
 @configclass
-class RobotSceneCfg(InteractiveSceneCfg):
-    """场景：G1D 机械臂 + 地面（+ 目标物体，任务而定）。"""
+class G1DArmSceneCfg(InteractiveSceneCfg):
+    """场景：G1D 单臂 + 地面 + 目标可视标记 + 灯光。"""
 
-    # 机械臂
-    robot: ArticulationCfg = G1D_ARM_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
-
-    # 地面
+    robot: ArticulationCfg = ROBOT_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
     ground = AssetBaseCfg(
         prim_path="/World/ground",
         spawn=sim_utils.GroundPlaneCfg(),
     )
-
-    # 目标物体（reaching/grasp 任务）— TODO 按任务填充
-    # target = RigidObjectCfg(
-    #     prim_path="{ENV_REGEX_NS}/Target",
-    #     spawn=...,
-    #     init_state=RigidObjectCfg.InitialStateCfg(pos=..., rot=...),
-    # )
-
-    # 灯光
+    # 目标位置可视标记（仅渲染对照，非受控物体，无物理）
+    target_marker = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Target",
+        spawn=sim_utils.SphereCfg(
+            radius=0.03,
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0)),
+        ),
+    )
     dome_light = AssetBaseCfg(
         prim_path="/World/Light",
         spawn=sim_utils.DomeLightCfg(intensity=1000.0, color=(0.75, 0.75, 0.75)),
@@ -58,32 +79,53 @@ class RobotSceneCfg(InteractiveSceneCfg):
 
 
 @configclass
-class ActionsCfg:
-    """动作空间（占位，示例关节位置增量）。动作空间大小 = num_actions，待任务定。"""
+class CommandsCfg:
+    """目标位姿命令（决策 8/14，episode 内固定，reset 重采样）。"""
 
-    # joint_pos = mdp.ActionsCfg.JointPosActionCfg(
-    #     asset_name="robot",
-    #     joint_names=[...],  # 待定
-    #     scale=0.1,
-    #     use_default_offset=True,
-    # )
-    pass
+    target_pose = mdp.TargetPoseCommandCfg(
+        asset_name="robot",
+        ranges=mdp.ReachGoalRanges(x=_TARGET_X, y=_TARGET_Y, z=_TARGET_Z,
+                                   theta=_TARGET_THETA, roll=_TARGET_ROLL),
+        resampling_time_range=(8.0, 8.0),  # = episode 时长 → 每 episode 采样一次
+        num_commands=7,                     # [pos(3), quat(4)]
+    )
+
+
+@configclass
+class ActionsCfg:
+    """动作空间：Δq 增量（决策 9），scale = dq_max。"""
+
+    joint_delta_pos = mdp.JointDeltaPositionActionCfg(
+        asset_name="robot",
+        joint_names=G1D_JOINT_ORDER,
+        scale=_DQ_MAX,
+    )
 
 
 @configclass
 class ObservationsCfg:
-    """观测组：policy + critic（示例结构，项待任务定）。"""
+    """观测 28 维（决策 12）：q(7)+dq(7)+ee_pos(3)+ee_quat(4)+goal_pos(3)+goal_quat(4)。"""
 
     @configclass
     class PolicyCfg(ObsGroup):
-        joint_pos = ObsTerm(func=mdp.joint_pos, params={"asset_cfg": SceneEntityCfg("robot")})
+        joint_pos_norm = ObsTerm(
+            func=mdp.joint_pos_norm, params={"asset_cfg": SceneEntityCfg("robot")}
+        )
         joint_vel = ObsTerm(func=mdp.joint_vel, params={"asset_cfg": SceneEntityCfg("robot")})
-        # 末端位姿 / 目标位姿等，待任务定
-        actions = ObsTerm(func=mdp.last_action)
+        ee_pos = ObsTerm(
+            func=mdp.ee_pos_torso,
+            params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "scale": _POS_OBS_SCALE},
+        )
+        ee_quat = ObsTerm(
+            func=mdp.ee_quat,
+            params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME},
+        )
+        goal_pos = ObsTerm(func=mdp.goal_pos, params={"command_name": _CMD, "scale": _POS_OBS_SCALE})
+        goal_quat = ObsTerm(func=mdp.goal_quat, params={"command_name": _CMD})
 
     @configclass
     class CriticCfg(PolicyCfg):
-        """critic 常含额外遮蔽信息；若无差异可省略（继承 policy）。"""
+        """critic 与 policy 同构（28 维，无特权信息）。"""
 
     policy: PolicyCfg = PolicyCfg()
     critic: CriticCfg = CriticCfg()
@@ -91,53 +133,96 @@ class ObservationsCfg:
 
 @configclass
 class RewardsCfg:
-    """奖励项（占位，具体权重/项待任务定，参考 unitree_lab RewardsCfg）。"""
+    """8 项奖励（决策 13，权重直搬 config.py，reward_shape="quad"）。"""
 
-    # 示例（reaching）：
-    # end_effector_pos_tracking = RewTerm(
-    #     func=mdp.end_effector_pos_tracking, weight=1.0,
-    #     params={"asset_cfg": SceneEntityCfg("robot"), "command_name": "target_pose"},
-    # )
-    pass
+    # -- 任务
+    reach_pos_l2 = RewTerm(
+        func=mdp.reach_pos_l2, weight=-1.0,
+        params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "command_name": _CMD},
+    )
+    reach_orient_l2 = RewTerm(
+        func=mdp.reach_orient_l2, weight=-0.3,
+        params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "command_name": _CMD},
+    )
+    # -- 平滑 / 约束
+    action_l2 = RewTerm(func=mdp.action_l2, weight=-0.01)
+    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.6)
+    path_penalty = RewTerm(
+        func=mdp.path_penalty, weight=-0.01,
+        params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "command_name": _CMD,
+                "pos_tol": _REACH_POS_TOL, "orient_tol": _REACH_ORIENT_TOL, "dq_max": _DQ_MAX},
+    )
+    joint_out_of_bound = RewTerm(
+        func=mdp.joint_out_of_bound, weight=-5.0, params={"asset_cfg": SceneEntityCfg("robot")}
+    )
+    # -- 稀疏信号
+    near_bonus = RewTerm(
+        func=mdp.near_bonus, weight=5.0,
+        params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "command_name": _CMD,
+                "near_tol": _NEAR_TOL},
+    )
+    success_bonus = RewTerm(
+        func=mdp.success_bonus, weight=2.0,
+        params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "command_name": _CMD,
+                "pos_tol": _REACH_POS_TOL, "orient_tol": _REACH_ORIENT_TOL},
+    )
 
 
 @configclass
 class TerminationsCfg:
-    """终止条件（占位）。"""
+    """终止：time_out 固定 episode（决策 13，无提前终止）。"""
 
-    # time_out = DoneTerm(func=mdp.time_out, time_out=True)  # 默认都有
-    pass
+    time_out = DoneTerm(func=mdp.time_out, time_out=True)
 
 
 @configclass
 class EventCfg:
-    """随机化事件（占位）：重置机械臂位形、目标采样、域随机化等，待任务定。"""
+    """事件：关节初始化（决策 15 init_q_std=0.02）。push 预留（首版关闭）。"""
 
-    pass
+    reset_arm_joints = EventTerm(
+        func=mdp.reset_arm_joints, mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot"), "std": 0.02, "randomize": True},
+    )
+    # push 扰动（决策 21，首版关闭；启用时放开并以 0 起步强度细调）
+    # push_robot = EventTerm(
+    #     func=mdp.apply_external_force_torque, mode="interval",
+    #     interval_range_s=(5.0, 8.0),
+    #     params={"asset_cfg": SceneEntityCfg("robot", body_names=[_EE_FRAME]),
+    #             "force_range": (0.0, 0.0), "torque_range": (0.0, 0.0)},
+    # )
 
 
 @configclass
-class RobotEnvCfg(ManagerBasedRLEnvCfg):
-    """汇总配置，继承 ManagerBasedRLEnvCfg。"""
+class G1DArmReachCfg(ManagerBasedRLEnvCfg):
+    """基础 reaching 汇总配置（继承 ManagerBasedRLEnvCfg）。"""
 
-    # 场景
-    scene: RobotSceneCfg = RobotSceneCfg(num_envs=4096, env_spacing=2.5)
+    scene: G1DArmSceneCfg = G1DArmSceneCfg(num_envs=1024, env_spacing=2.0)
+    decimation = 4                 # sim.dt·decimation = 控制周期 0.02s (50Hz)
+    episode_length_s = 8.0         # 固定 episode 时长
 
-    # 基础配置
-    decimation = 4  # 控制频率 = sim dt 倒数 / decimation（示例，待定）
-    episode_length_s = 10.0
-
-    # managers
+    commands: CommandsCfg = CommandsCfg()
     actions: ActionsCfg = ActionsCfg()
     observations: ObservationsCfg = ObservationsCfg()
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
     events: EventCfg = EventCfg()
 
+    def __post_init__(self):
+        super().__post_init__()
+        # 控制频率 50Hz：50Hz 控制周期求整后须含整数物理步
+        self.sim.dt = 0.005
+        self.sim.render_interval = self.decimation
+        self.sim.physx.gpu_max_rigid_patch_count = 10 * 2**15
+        # 目标可视标记随命令同步位置（按需在 reset 后写入，zero-resource 预留）
+        # 命令采样在 CommandManager 内进行，scene 层的 target_marker 为静态占位
+
 
 @configclass
-class RobotPlayEnvCfg(RobotEnvCfg):
-    """回放/推理配置：关闭随机化，保证可复现。"""
+class G1DArmPlayEnvCfg(G1DArmReachCfg):
+    """回放/评估：关闭随机化保证可复现 + 小批量。"""
 
-    # events: EventCfg = EventCfg()  # 关闭随机化事件（按需要覆盖为空）
-    pass
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 16
+        # 回放固定初始位形（关随机化，选可复现）
+        self.events.reset_arm_joints.params["randomize"] = False

@@ -1,21 +1,13 @@
 #!/usr/bin/env bash
-# G1D Isaac RL 回放/可视化入口（对齐 unitree_rl_lab.sh 的 -p）。
-# 用法：bash scripts/play.sh --task XXX [其他参数]
+# G1D Isaac RL 回放/评估入口（自建 eval_reach.py，跑首版验收指标）。
+#   回放可视化：暂用 --num_envs 小批量 + 弹出窗口（去掉 --headless）。
+#   验收评估：bash scripts/play.sh --headless --num_episodes 200
 set -e
-
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." &> /dev/null && pwd)"
-UT_RL_LAB="${REPO_DIR}/external/unitree_rl_lab"
-
-if [ ! -f "${UT_RL_LAB}/scripts/rsl_rl/play.py" ]; then
-    echo "[Error] 未找到 external/unitree_rl_lab" >&2
-    exit 1
-fi
-
+export PYTHONPATH="${REPO_DIR}/src:${PYTHONPATH}"
 if [ -z "${CONDA_PREFIX}" ]; then
     echo "[Warning] 未激活 conda 环境，请先 conda activate env_isaaclab" >&2
 fi
-
 PYTHON="${CONDA_PREFIX:+${CONDA_PREFIX}/bin/}python"
-
-cd "${UT_RL_LAB}"
-${PYTHON} scripts/rsl_rl/play.py "$@"
+cd "${REPO_DIR}"
+${PYTHON} -m g1d_rl.eval.eval_reach "$@"
