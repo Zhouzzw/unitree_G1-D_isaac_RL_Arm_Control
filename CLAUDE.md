@@ -2,7 +2,7 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：项目骨架已搭建，需求待通过 `/grill-with-docs` 明确后填充具体内容。
+> **当前状态**：G1DArm-Reach 实现已填充、单臂资产已复用参考 mesh（USD 待生成）；唯一卡点=装 Isaac Lab → 编译验证。
 
 ## 文档索引
 
@@ -69,10 +69,10 @@ G1D_Arm_isaac_RL_ws/
   cd external/unitree_rl_lab
   ./unitree_rl_lab.sh -i   # pip install -e source/unitree_rl_lab
   ```
-- **机器人描述**：G1D 机械臂需要 URDF/USD；
-  - Method 1：unitree 官方 USD（`unitree_model`，HuggingFace）
-  - Method 2（推荐，IsaacSim≥5.0）：`unitree_ros` 的 URDF
-  - 具体 G1D 资产路径与配置待 grill 明确需求后填入 `src/g1d_rl/assets/robots/`
+- **机器人描述（单臂资产）**：已复用参考项目 `g1_left_arm.xml` + 11 STL 到 `src/g1d_rl/assets/robots/g1d/`（xml 文本入库、STL gitignore 不入库）。
+  - 单臂 USD 由 `g1d/convert_arm_to_usd.py` 在 Isaac 环境装配生成（XML 解析层已 dry-run 验证；STL 需从参考项目重新复制）。
+  - 关节元数据（7 关节限位/PD kp200-40、kd 分级、effort）在 `assets/robots/unitree_g1d.py` 直搬参考 XML；`G1D_ARM_USD_PATH` 指向待生成产物。
+  - 资产三条路线 + 复现步骤见 `assets/robots/g1d/README.md`（默认走参考 mesh→USD，ADR 0002）。
 - ⚠️ **GPT 确认**：本机暂无 isaaclab 安装、无 conda env；需要先装 Isaac Lab（GPU RTX 4060 Ti 8GB 显存偏小，训练规模需留意）。
 
 ## 训练/回放（对齐 unitree_rl_lab 的 scripts/rsl_rl）
@@ -100,6 +100,6 @@ bash scripts/play.sh --task XXX
 ## 开发注意
 
 - **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
-- **需求先明确（当前阶段）**：项目刚搭骨架，具体任务（obs / reward / 动作空间 / 目标采样 / 部署链路）尚未定，**先走 `/grill-with-docs` 明确需求**，再填充 env_cfg 与 mdp。
+- **当前阶段状态**：需求已通过 grill 明确（基础 reaching，决策见 `docs/CONTEXT.md` + `docs/adr/`）；env_cfg/mdp 已按参考 config.py 全量填充（零资源 codegen，⚠️ 未在 Isaac 编译验证）。**唯一卡点：装 Isaac Lab** → 编译核对 4 未验证点（ActionTerm/CommandTerm 接口、obs 段位、ImplicitActuator 列表）→ convert 单臂 USD → 训练 → eval 验收（首次成功率≥90%）。
 - **参考仓库不入库**：`external/` 可重克隆，改 frameworks 应回上游。
 - **代码风格**：python 遵循 [pyproject.toml](src/g1d_rl/pyproject.toml) 的 isort/black + flake8 约定（对齐 unitree_rl_lab）。
