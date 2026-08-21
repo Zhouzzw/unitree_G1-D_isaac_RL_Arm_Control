@@ -2,7 +2,7 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：G1DArm-Reach 实现已填充、单臂资产已复用参考 mesh（USD 待生成）；唯一卡点=装 Isaac Lab → 编译验证。
+> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂资产待转 USD；唯一剩余=**等 GPU 空闲时用 `isaaclab.sh -p` 做 compile 验证**（pxr/USD 运行时需 Kit 引导）。详见 [docs/isaac_env_config_note.md](docs/isaac_env_config_note.md)。
 
 ## 文档索引
 
@@ -48,7 +48,7 @@ G1D_Arm_isaac_RL_ws/
 ```
 
 > **包命名**：Isaac Lab 用 `gym.register` + `import_packages` 发现任务，因此包必须可导入。
-> `src/g1d_rl/` 是真正的 python 包，通过 `src/g1d_rl/pyproject.toml` 可编辑安装（参照 unitree_rl_lab 的 `source/unitree_rl_lab/`）。
+> `src/g1d_rl/` 是真正的 python 包，打包定义在 **`src/setup.py`**（用 `find_packages`，包根即 `src/g1d_rl`），安装方式 `pip install -e src`（**非** pyproject，pyproject 只有工具配置）。参照 unitree_rl_lab 的 `source/unitree_rl_lab/`。
 
 ## 技术栈（对照参考项目）
 
@@ -57,7 +57,7 @@ G1D_Arm_isaac_RL_ws/
 | 物理引擎 | MuJoCo (CPU) | **Isaac Sim / Isaac Lab** (GPU) |
 | 参考框架 | unitree_rl_mjlab | **unitree_rl_lab** |
 | RL 训练 | SB3 (PPO) | **rsl_rl (PPO) via Isaac Lab** |
-| Python | 3.10 (venv rl_env) | 3.10 (**conda env_isaaclab**) |
+| Python | 3.10 (venv rl_env) | **3.11** (conda env_isaaclab，Isaac Sim 5.X 强制) |
 | GPU | RTX 4060 Ti 8GB | RTX 4060 Ti 8GB |
 
 ## 环境（Isaac Lab 安装要点，详见 external/unitree_rl_lab/README.md）
