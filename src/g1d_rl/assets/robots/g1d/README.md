@@ -16,10 +16,12 @@
 > cp ~/G1D_Arm_RL_ws/src/envs/assets/meshes/*.STL src/g1d_rl/assets/robots/g1d/meshes/
 > ```
 
-## 转换：XML/mesh → USD（Isaac Lab 环境内执行）
+## 转换：XML/mesh → USD
 
-`unitree_g1d.py` 的 `G1D_ARM_USD_PATH` 指向待转换 `g1_left_arm.usd`。转换需在 Isaac Lab 环境的
-USD/Kit 管线中运行（本机装 Isaac 前不可行），脚本骨架见 `convert_arm_to_usd.py`。
+`unitree_g1d.py` 的 `G1D_ARM_USD_PATH` 指向产物 `g1d_left_arm.usd`（✅ 已生成并入库于
+`assets/robots/g1d/`，编译验证+训练冒烟均通过）。重生成：
+`source scripts/usd_env.sh && python src/g1d_rl/assets/robots/g1d/convert_arm_to_usd.py -o ...`
+（pxr 免 Kit 秒级）；生成后用 `scripts/verify_compile.py` 三步断言复核运行时正确性。
 
 **三条可用路线**（按忠实度排序）：
 1. **参考 mesh → 单臂 USD（推荐，ADR 0002）**：读 `g1_left_arm.xml` 的关节树 + 11 STL 装配单臂 USD；
@@ -43,4 +45,4 @@ USD/Kit 管线中运行（本机装 Isaac 前不可行），脚本骨架见 `con
 - `g1_left_arm.xml`      参考单臂定义（文本，入库）
 - `g1_d.urdf`            整机权威参考源（文本，入库；v2 迁移清单见上）
 - `meshes/*.STL`         11 个左臂 mesh（二进制，gitignore）
-- `convert_arm_to_usd.py` 转换脚本骨架（零资源未验证，需 Isaac 环境）
+- `convert_arm_to_usd.py` 单臂转换器（✅ 已验证：编译全绿+冒烟过；v2 时由 URDF 路线接替退役）

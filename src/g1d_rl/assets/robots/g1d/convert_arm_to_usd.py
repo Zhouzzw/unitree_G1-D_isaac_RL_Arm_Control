@@ -1,16 +1,22 @@
 """把参考 g1_left_arm.xml + 11 个 STL 装配成单臂 USD（Isaac Lab 资产）。
 
-零资源阶段：本脚本的 **XML 解析层**可独立 dry-run 验证（不依赖 Isaac 的 pxr/omni）；
-**USD 装配层**需在 Isaac Lab 环境运行（导入 pxr/omni.usd 后才可用），故分两层。
+状态（2026-08-22）：✅ **已验证现役 v1 生成器**——M1/M2/M3 编译验证全绿 + 30iter 训练冒烟通过
+（4942 steps/s、零异常终止），产物 g1d_left_arm.usd 已入库 assets/robots/g1d/。
+XML 解析层可独立 dry-run（免 pxr）；USD 装配层需 pxr 环境
+（推荐 source scripts/usd_env.sh 免 Kit 秒级迭代；运行时正确性用 scripts/verify_compile.py 复核）。
 
 用法：
     python convert_arm_to_usd.py --dry-run            # 只解析打印关节/体树（无依赖，可验）
-    python convert_arm_to_usd.py -o G1D_left_arm.usd  # 在 Isaac 环境生成 USD
+    python convert_arm_to_usd.py -o G1D_left_arm.usd  # 在 pxr 环境生成 USD
 
-产物 `G1D_left_arm.usd` 即 unitree_g1d.py 的 `G1D_ARM_USD_PATH` 目标。
 构建语义对齐 mujoco：每 link = RigidBody + MassAPI(质量/质心/主惯量对角)；
-关节 = RevoluteJoint + Limit(上下限) + 位置驱动(刚度/阻尼=max max = XML kp/kv)；
-torso 经 FixedJoint 锚定世界（fix_base）；mesh = CollisionAPI+visual。
+关节 = PhysicsRevoluteJoint 独立 prim + schema 内建限位 physics:lowerLimit/upperLimit
+（单位是度，XML 弧度须 math.degrees 换算！）+ drive:angular 位置驱动(kp/kv=XML)；
+torso 经 FixedJoint 锚定世界（fix_base）；8 body 全对 FilteredPairsAPI 自碰撞互斥
+（28 对——PhysX 不像 MuJoCo 自动过滤直连父子）。踩坑规则全表见 docs/pitfalls_mujoco_to_isaac.md。
+
+v2 权威路线：整机 g1_d.urdf（同目录，2026-08-22 实证与 xml 同源）走官方 URDF importer，
+届时本脚本退役为历史文档——迁移清单见同目录 README.md「路线 2」。
 """
 from __future__ import annotations
 
@@ -260,6 +266,9 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         mesh.CreateFaceVertexCountsAttr().Set([3] * len(faces))
         mesh.CreateFaceVertexIndicesAttr().Set([i for f in faces for i in f])
         if collision:
+            # ⚠️ 未显式设 physics:approximation → PhysX 默认按 convexHull 近似（精度略降，
+            # 相邻件贴合 ~1mm 穿透由下方全对 FilteredPairs 兜底）。Reaching 够用；
+            # 碰撞保真升级属 v2 路线（URDF importer 支持 convex decomposition），见同目录 README。
             UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
 
     def set_link_xform(xform, link: Link):
