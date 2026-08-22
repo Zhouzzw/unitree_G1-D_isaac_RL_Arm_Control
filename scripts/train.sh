@@ -9,6 +9,8 @@ export PYTHONPATH="${REPO_DIR}/src:${PYTHONPATH}"
 if [ -z "${CONDA_PREFIX}" ]; then
     echo "[Warning] 未激活 conda 环境，请先 conda activate env_isaaclab" >&2
 fi
-PYTHON="${CONDA_PREFIX:+${CONDA_PREFIX}/bin/}python"
+# 用 isaaclab.sh -p 拉起 Kit：train.py 深层 import isaaclab 需 pxr/omni（Kit 运行时注入），
+# 裸 python 会报 "No module named 'pxr'"（冒烟已验证）。传脚本路径（train.py 有 __main__ 块），
+# cwd 保持调用目录（isaaclab.sh -p 的 python 启动目录 = 调用目录，verify_compile 已实证）。
 cd "${REPO_DIR}"
-${PYTHON} -m g1d_rl.train.train --headless "$@"
+./external/IsaacLab/isaaclab.sh -p src/g1d_rl/train/train.py --headless "$@"

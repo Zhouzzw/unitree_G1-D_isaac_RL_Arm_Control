@@ -2,7 +2,7 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂资产待转 USD；唯一剩余=**等 GPU 空闲时用 `isaaclab.sh -p` 做 compile 验证**（pxr/USD 运行时需 Kit 引导）。详见 [docs/isaac_env_config_note.md](docs/isaac_env_config_note.md)。
+> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂 USD **已生成**（`assets/robots/g1d/g1d_left_arm.usd`）、**编译验证已全绿**（M1/M2/M3 全 PASS）、**训练入口已打通**（NaN 双根因修复后 30iter 冒烟全绿：4942 steps/s、episode 331 步、零异常终止）。主线=**发起完整训练**（`train.sh --task G1DArm-Reach`，num_envs 按 8GB 显存定）。详见 [PROGRESS.md](PROGRESS.md)。
 
 ## 文档索引
 
@@ -70,10 +70,31 @@ G1D_Arm_isaac_RL_ws/
   ./unitree_rl_lab.sh -i   # pip install -e source/unitree_rl_lab
   ```
 - **机器人描述（单臂资产）**：已复用参考项目 `g1_left_arm.xml` + 11 STL 到 `src/g1d_rl/assets/robots/g1d/`（xml 文本入库、STL gitignore 不入库）。
-  - 单臂 USD 由 `g1d/convert_arm_to_usd.py` 在 Isaac 环境装配生成（XML 解析层已 dry-run 验证；STL 需从参考项目重新复制）。
-  - 关节元数据（7 关节限位/PD kp200-40、kd 分级、effort）在 `assets/robots/unitree_g1d.py` 直搬参考 XML；`G1D_ARM_USD_PATH` 指向待生成产物。
+  - 单臂 USD 由 `g1d/convert_arm_to_usd.py` 装配生成**已完成**（`assets/robots/g1d/g1d_left_arm.usd`，8/22 编译验证 M2 生成；STL 已在 `g1d/meshes/`）。
+  - 关节元数据（7 关节限位/PD kp200-40、kd 分级、effort）在 `assets/robots/unitree_g1d.py` 直搬参考 XML；`G1D_ARM_USD_PATH` 指向已生成产物。
   - 资产三条路线 + 复现步骤见 `assets/robots/g1d/README.md`（默认走参考 mesh→USD，ADR 0002）。
-- ⚠️ **GPT 确认**：本机暂无 isaaclab 安装、无 conda env；需要先装 Isaac Lab（GPU RTX 4060 Ti 8GB 显存偏小，训练规模需留意）。
+- ✅ **已装毕**（2026-08-21）：`env_isaaclab`(**Python 3.11**) + Isaac Sim 5.1.0.0 + IsaacLab 0.54.4 + rsl_rl 5.0.1 全装好；`src/setup.py` 已补、`g1d_rl`/`unitree_rl_lab` 可 import、EULA 已接受。全量配置过程+坑见 [docs/isaac_env_config_note.md](docs/isaac_env_config_note.md)。⚠️ 注意 RTX 4060 Ti 8GB 显存偏小，训练规模需留意（num_envs 1024 需按显存调整）。
+  - ⚠️ `pxr`/USD：`isaaclab.sh -p` 拉起 Kit 才能跑完整 `g1d_rl.tasks`（深层 import isaaclab）；但**仅生成/检查 USD 可用裸 python 独立导入 pxr**，见下节。
+
+## USD 转换要点（convert_arm_to_usd.py，UsdPhysics 0.54/USD24）
+
+> 本仓库单臂 USD 由 `src/g1d_rl/assets/robots/g1d/convert_arm_to_usd.py` 从参考 XML+STL 装配。
+> 以下为踩坑确认的长期规则，改 convert 时勿重踩（详见 PROGRESS 坑表）。
+
+1. **joint prim 类型名带 `Physics` 前缀**（`PhysicsRevoluteJoint`/`PhysicsFixedJoint`），非 `RevoluteJoint`。PhysX 按 prim 类型名识别关节；写错 = 关节不被认 + dof=0（症状：rigid body nested 警告、Available strings: []）。python 类 `UsdPhysics.RevoluteJoint` 无 `.Apply`（此版），须 `SetTypeName` + `cls(prim)` 兜底。
+2. **joint 必须独立 prim**（兄弟于子 link，dof 名 = prim 名 = `*_joint`），不可贴在 RigidBody 上。
+3. **`ArticulationRootAPI` 施加在根 link 的父 prim 上**（非根 link 本体）——挂在 rigid body 上 PhysicsX 按 maximal-coordinate 树判 `is_fixed_base=False`（isaaclab schemas.py 明确）。且勿同时加到根 link，否则 resolver 报 "multiple articulation roots"。
+4. **每个 RigidBody link 都须 `AddResetXformStackOp()`**，缺则 PhysX 报 "missing xformstack reset" 嵌套警告 + dof=0。
+5. **link 本地位姿必须恢复 quat**（参考 XML 8 个 link 含非单位 quat）：独立 `AddTranslateOp`+`AddOrientOp`（勿用 XformCommonAPI 欧拉角）；orient op 默认 float 精度用 `Gf.Quatf`。
+6. **joint 限位写 schema 内建属性**：`physics:lowerLimit`/`physics:upperLimit`（**非** `lowLimit`/`highLimit`，后者非 schema 属性 PhysX 读不到→限位退化为 ±3.4e38）。**无需 LimitAPI**（此版 `LimitAPI.Apply` 是多实例签名需带 name；8-21 曾误判）。驱动写 `physics:drive:angular:*`。
+7. **限位单位 = 度（degrees）**：usdPhysics joint 角度限位单位是度，XML `range`/Isaac 内部是弧度。写入前必须 `math.degrees()` 换算，否则 PhysX 当度→转弧缩小 ~57.3×（实测 shoulder_pitch -3.089rad 写成 -3.089 会读回 -0.054rad）。
+
+### pxr 免 Kit 导入（生成/检查 USD 秒级迭代）
+```bash
+source scripts/usd_env.sh   # 设 PXR_PLUGINPATH_NAME 指 usd 插件目录 + LD 加 conda lib
+python scripts/inspect_usd.py <usd>   # 检查关节/body0/body1/axis
+# 或直接 python 调 convert.build_usd() 生成（免 3min Kit 冷启动）
+```
 
 ## 训练/回放（对齐 unitree_rl_lab 的 scripts/rsl_rl）
 
@@ -100,6 +121,6 @@ bash scripts/play.sh --task XXX
 ## 开发注意
 
 - **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
-- **当前阶段状态**：需求已通过 grill 明确（基础 reaching，决策见 `docs/CONTEXT.md` + `docs/adr/`）；env_cfg/mdp 已按参考 config.py 全量填充（零资源 codegen，⚠️ 未在 Isaac 编译验证）。**唯一卡点：装 Isaac Lab** → 编译核对 4 未验证点（ActionTerm/CommandTerm 接口、obs 段位、ImplicitActuator 列表）→ convert 单臂 USD → 训练 → eval 验收（首次成功率≥90%）。
+- **当前阶段状态**：需求已通过 grill 明确（基础 reaching，决策见 `docs/CONTEXT.md` + `docs/adr/`）；env_cfg/mdp 已按参考 config.py 全量填充；**编译验证已全绿**（M1/M2/M3 全 PASS，8/22 run7 实测）；**训练入口已打通**（NaN 双根因修复：actuator `armature=0.01` + USD 自碰撞 28 对全互斥；30iter 冒烟通过）。**主线=发起完整训练**：`train.sh --task G1DArm-Reach` → eval 验收（首次成功率≥90%）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整（冒烟 64 env 通过，1024 需实测）。
 - **参考仓库不入库**：`external/` 可重克隆，改 frameworks 应回上游。
 - **代码风格**：python 遵循 [pyproject.toml](src/g1d_rl/pyproject.toml) 的 isort/black + flake8 约定（对齐 unitree_rl_lab）。

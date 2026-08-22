@@ -23,22 +23,14 @@ import gymnasium as gym
 import inspect
 import shutil
 from datetime import datetime
+from importlib import metadata
+
+# rsl-rl 的 pip 包名为 "rsl-rl-lib"（import 名 rsl_rl），用于 deprecated cfg 迁移的版本判断
+installed_version = metadata.version("rsl-rl-lib")
 
 from rsl_rl.runners import OnPolicyRunner
 
 from isaaclab.app import AppLauncher
-from isaaclab.envs import (
-    DirectMARLEnv,
-    DirectMARLEnvCfg,
-    DirectRLEnvCfg,
-    ManagerBasedRLEnvCfg,
-    multi_agent_to_single_agent,
-)
-from isaaclab.utils.dict import print_dict
-from isaaclab.utils.io import dump_yaml
-from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlVecEnvWrapper
-from isaaclab_tasks.utils import get_checkpoint_path
-from isaaclab_tasks.utils.hydra import hydra_task_config
 
 # 复用 external 的 cli_args（--clip_actions/--ob_ 式 rsl_rl 参数覆盖）
 _UT_SCRIPTS = os.path.abspath(
@@ -83,6 +75,25 @@ sys.argv = [sys.argv[0]] + hydra_args
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
+# Isaac 规范：SimulationApp 实例化后才能 import isaaclab/omni 深层模块
+# （否则 `isaaclab.utils.mesh` → `pxr` 未注入，报 "No module named 'pxr'"，冒烟已验证）
+from isaaclab.envs import (  # noqa: E402
+    DirectMARLEnv,
+    DirectMARLEnvCfg,
+    DirectRLEnvCfg,
+    ManagerBasedRLEnvCfg,
+    multi_agent_to_single_agent,
+)
+from isaaclab.utils.dict import print_dict  # noqa: E402
+from isaaclab.utils.io import dump_yaml  # noqa: E402
+from isaaclab_rl.rsl_rl import (  # noqa: E402
+    RslRlOnPolicyRunnerCfg,
+    RslRlVecEnvWrapper,
+    handle_deprecated_rsl_rl_cfg,
+)
+from isaaclab_tasks.utils import get_checkpoint_path  # noqa: E402
+from isaaclab_tasks.utils.hydra import hydra_task_config  # noqa: E402
+
 # 任务注册触发（含 gym.register）：在 App 启动后 import（对齐 external，避免启动前触 USD）
 import g1d_rl.tasks  # noqa: F401,F403,E402
 from g1d_rl.utils.export_deploy_cfg import export_deploy_cfg  # noqa: E402
@@ -93,6 +104,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg, agent_cfg: RslRlOnPolicyRunnerCfg):
     """Train with RSL-RL agent."""
     if cli_args is not None:
         agent_cfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
+    # deprecated cfg 迁移（policy→actor/critic、stochastic→distribution_cfg、清除遗留字段）：
+    # 对齐官方 isaaclab_tasks train.py，缺则 rsl_rl>=5 构造报 KeyError/TypeError
+    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, installed_version)
     env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
     if args_cli.max_iterations is not None:
         agent_cfg.max_iterations = args_cli.max_iterations

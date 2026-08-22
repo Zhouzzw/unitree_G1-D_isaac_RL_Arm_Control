@@ -1,12 +1,14 @@
 """
-rsl_rl PPO 超参配置（对齐 unitree_rl_lab 的 agents/rsl_rl_ppo_cfg.py）。
+rsl_rl PPO 超参配置（对齐官方 isaaclab_tasks manager_based 的 rsl_rl_ppo_cfg.py 新格式）。
 
-待需求明确后填充超参；默认值可先用 unitree_rl_lab 的 BasePPORunnerCfg 结构。
+rsl-rl>=5 契约：`RslRlOnPolicyRunnerCfg` 的 `policy`（RslRlPpoActorCriticCfg）已 deprecated，
+须用 `actor`+`critic`（RslRlMLPModelCfg 分离）+ 必填 `obs_groups`。否则 OnPolicyRunner 构造报
+`KeyError: 'class_name'`（cfg["actor"] 不存在）。参照 anymal_d 官方 cfg。
 """
 from isaaclab.utils import configclass
 from isaaclab_rl.rsl_rl import (
+    RslRlMLPModelCfg,
     RslRlOnPolicyRunnerCfg,
-    RslRlPpoActorCriticCfg,
     RslRlPpoAlgorithmCfg,
 )
 
@@ -20,12 +22,18 @@ class BasePPORunnerCfg(RslRlOnPolicyRunnerCfg):
     save_interval = 100
     experiment_name = "G1DArm-Reach"  # 日志目录 logs/rsl_rl/<experiment_name>，与任务名一致
     empirical_normalization = False
+    obs_groups = {"actor": ["policy"], "critic": ["policy"]}
 
-    policy = RslRlPpoActorCriticCfg(
-        init_noise_std=1.0,
-        actor_hidden_dims=[512, 256, 128],
-        critic_hidden_dims=[512, 256, 128],
+    actor = RslRlMLPModelCfg(
+        hidden_dims=[512, 256, 128],
         activation="elu",
+        obs_normalization=False,
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0),
+    )
+    critic = RslRlMLPModelCfg(
+        hidden_dims=[512, 256, 128],
+        activation="elu",
+        obs_normalization=False,
     )
 
     algorithm = RslRlPpoAlgorithmCfg(
