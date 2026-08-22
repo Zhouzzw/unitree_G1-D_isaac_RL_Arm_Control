@@ -4,9 +4,9 @@ G1D 机械臂（G1 人形左臂，单臂，fix_base）资产配置。
 数值来源：参考项目 ~/G1D_Arm_RL_ws/src/envs/assets/g1_left_arm.xml（2026-08-06 分级 PD）。
 7 关节 + 末端软性灵巧手。ADR 0002 决定「复用参考项目 mesh（STL）转 USD」。
 
-⚠️ 零资源阶段：mesh→USD 转换需在 Isaac Lab 环境中用 USD 工具完成（未做）。
-  本文件元数据已按参考 XML 填实，`usd_path` 指向待转换产物，转换后需核对
-  joint 顺序/限位与 XML 一致（转换工具应保留关节名，便于核对）。
+✅ 2026-08-21 编译验证修正：IsaacLab 0.54 已移除旧版 `ArticulationCfg.MetaInfoCfg`，
+  限位/armature 改由 USD joint prim 承载（convert_arm_to_usd.py 已写 Limit/Drive），
+  PD/effort/velocity 经 ImplicitActuatorCfg 显式 dict（0.54 只收 float/dict，不收 list）。
 
 关节名/参数（对齐部署 left_arm_active 顺序）：
     joint                    limit (rad)              kp  kd(kv)  effort(N·m)
@@ -20,7 +20,7 @@ G1D 机械臂（G1 人形左臂，单臂，fix_base）资产配置。
 """
 from isaaclab.utils import configclass
 from isaaclab.assets import ArticulationCfg
-from isaaclab.sim import UsdFileCfg, PhysicsMaterialCfg  # UsdFileCfg≈sim_utils.UsdFileCfg
+from isaaclab.sim import UsdFileCfg  # UsdFileCfg≈sim_utils.UsdFileCfg
 from isaaclab.actuators import ImplicitActuatorCfg
 
 # 单臂 USD 产物：由 g1d/convert_arm_to_usd.py 在 Isaac 环境装配生成
@@ -38,7 +38,7 @@ G1D_JOINT_ORDER = [
     "left_wrist_yaw_joint",
 ]
 
-# 关节限位 (min, max) rad — 参考 XML range
+# 关节限位 (min, max) rad — 参考 XML range（同时写入 USD joint prim，此处供部署核对/导出）
 G1D_JOINT_POS_LIMITS = {
     "left_shoulder_pitch_joint": (-3.0892, 2.6704),
     "left_shoulder_roll_joint": (-1.5882, 2.2515),
@@ -49,11 +49,35 @@ G1D_JOINT_POS_LIMITS = {
     "left_wrist_yaw_joint": (-1.61443, 1.61443),
 }
 
-# PD 增益（kp≈stiffness, kd≈damping）— 参考 XML position actuator kp/kv
-G1D_JOINT_STIFFNESS = [200.0, 200.0, 80.0, 120.0, 40.0, 40.0, 40.0]
-G1D_JOINT_DAMPING = [5.0, 5.0, 3.0, 3.0, 1.5, 1.5, 1.5]
-# effort limit (N·m) — 参考 XML actuatorfrcrange 上限
-G1D_JOINT_EFFORT = [25.0, 25.0, 25.0, 25.0, 25.0, 5.0, 5.0]
+# PD 增益（kp≈stiffness, kd≈damping）— 参考 XML position actuator kp/kv（0.54 需 dict 正则）
+G1D_JOINT_STIFFNESS = {
+    "left_shoulder_pitch_joint": 200.0,
+    "left_shoulder_roll_joint": 200.0,
+    "left_shoulder_yaw_joint": 80.0,
+    "left_elbow_joint": 120.0,
+    "left_wrist_roll_joint": 40.0,
+    "left_wrist_pitch_joint": 40.0,
+    "left_wrist_yaw_joint": 40.0,
+}
+G1D_JOINT_DAMPING = {
+    "left_shoulder_pitch_joint": 5.0,
+    "left_shoulder_roll_joint": 5.0,
+    "left_shoulder_yaw_joint": 3.0,
+    "left_elbow_joint": 3.0,
+    "left_wrist_roll_joint": 1.5,
+    "left_wrist_pitch_joint": 1.5,
+    "left_wrist_yaw_joint": 1.5,
+}
+# effort limit (N·m) — 参考 XML actuator frcrange 上限
+G1D_JOINT_EFFORT = {
+    "left_shoulder_pitch_joint": 25.0,
+    "left_shoulder_roll_joint": 25.0,
+    "left_shoulder_yaw_joint": 25.0,
+    "left_elbow_joint": 25.0,
+    "left_wrist_roll_joint": 25.0,
+    "left_wrist_pitch_joint": 5.0,
+    "left_wrist_yaw_joint": 5.0,
+}
 
 
 @configclass
@@ -68,15 +92,6 @@ class G1DArmArticulationCfg(ArticulationCfg):
 
 
 G1D_ARM_CFG = G1DArmArticulationCfg(
-    # 物理材料（默认地面摩擦，reaching 无足地交互，保持基础）
-    # meta_info 显式给限位/增益，确保不依赖 USD 未转化前缺省
-    meta_info=ArticulationCfg.MetaInfoCfg(
-        joint_pos_limits=G1D_JOINT_POS_LIMITS,
-        joint_velocity_limits={"joint_.*": 1e6},  # 参考 XML 无显式速度上限，放宽
-        joint_stiffness=[float(f) for f in G1D_JOINT_STIFFNESS],
-        joint_damping=[float(f) for f in G1D_JOINT_DAMPING],
-        joint_armature=[0.01] * 7,  # 参考 XML armature=0.01
-    ),
     init_state=ArticulationCfg.InitialStateCfg(
         joint_pos={
             "left_shoulder_pitch_joint": 0.0,
@@ -90,23 +105,20 @@ G1D_ARM_CFG = G1DArmArticulationCfg(
         joint_vel={".*": 0.0},
     ),
     actuators={
-        # 单组隐式 PD（课下驱动 kp/kv 分级见 meta_info），effort 按关节限幅
+        # 单组隐式 PD（kp/kv/effort 分级显式 dict；限位/armature 由 USD joint prim 承载）
         "arm": ImplicitActuatorCfg(
             joint_names_expr=[".*_joint"],
-            effort_limit=G1D_JOINT_EFFORT,
-            velocity_limit=1e6,
+            effort_limit_sim=G1D_JOINT_EFFORT,
             stiffness=G1D_JOINT_STIFFNESS,
             damping=G1D_JOINT_DAMPING,
+            # 关节转子惯量：参考 XML `<joint armature="0.01">`、unitree_rl_lab G1 各 actuator 同值。
+            # 缺失时腕部 link 惯量仅 ~5e-5 kg·m²，PD 在 dt=5ms 数值发散（实测 step1 即 ±2.7e5 rad/s→NaN）
+            armature=0.01,
         ),
     },
     spawn=UsdFileCfg(
         usd_path=G1D_ARM_USD_PATH,
         activate_contact_sensors=False,
-        fix_base=True,  # 单臂固定在底座（torso 锚定世界）
-        physics_material=PhysicsMaterialCfg(
-            static_friction=1.0,
-            dynamic_friction=1.0,
-            restitution=0.0,
-        ),
+        # fix_base 由 USD 内 torso 的 FixedJoint→world 承载（0.54 无 fix_base 字段）
     ),
 )

@@ -18,7 +18,7 @@ from dataclasses import MISSING
 
 import torch
 
-from isaaclab.envs import CommandTerm, CommandTermCfg
+from isaaclab.managers import CommandTerm, CommandTermCfg
 from isaaclab.utils import configclass
 
 
@@ -65,18 +65,29 @@ class ReachGoalRanges:
 class TargetPoseCommand(CommandTerm):
     """目标位姿命令：reset 时 uniform 采样 [pos(3), quat(4)]，episode 内固定。"""
 
-    _command: torch.Tensor      # (num_envs, 7): [pos(3), quat(4)]
-    _max_command_time: torch.Tensor
-    _time_step_count: torch.Tensor
+    cfg: "TargetPoseCommandCfg"
+    """The configuration of the command term."""
 
     def __init__(self, cfg: "TargetPoseCommandCfg", env: object):
         CommandTerm.__init__(self, cfg, env)
-        self._command = torch.zeros((env.num_envs, 7), device=env.device, dtype=torch.float32)
-        self._max_command_time = torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
-        self._time_step_count = torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
+        # 命令缓冲 (num_envs, 7)：[pos(3), quat(4)]；重采样计时由基类 time_left 维护
+        self._command = torch.zeros((env.num_envs, 7), device=self.device, dtype=torch.float32)
 
-    def _reset_command(self, env_ids: torch.Tensor) -> None:
-        """episode 开始时完整重采样目标位姿。"""
+    """
+    Properties.
+    """
+
+    @property
+    def command(self) -> torch.Tensor:
+        """目标位姿命令 (num_envs, 7)。"""
+        return self._command
+
+    """
+    Operations.
+    """
+
+    def _resample_command(self, env_ids) -> None:
+        """CommandManager reset 回调 → 完整重采样目标位姿。"""
         r = self.cfg.ranges
         # 位置：uniform 采样
         pos = torch.stack(
@@ -93,22 +104,14 @@ class TargetPoseCommand(CommandTerm):
         quat = quat_from_rx_rz(roll, theta)  # (n, 4)
         # 目标命令 = [pos(3), quat(4)]，位置按 obs 段后续在观测除 pos_obs_scale
         self._command[env_ids] = torch.cat([pos, quat], dim=-1)
-        # 计时器：episode 内固定（resampling 周期 ≈ episode 时长）
-        lo, hi = self.cfg.resampling_time_range
-        self._max_command_time[env_ids] = torch.rand(env_ids.shape[0], device=self.device) * (hi - lo) + lo
-        self._time_step_count[env_ids] = 0.0
-
-    def _resample_command(self, env_ids: torch.Tensor) -> None:
-        """CommandManager reset 回调 → 视为重采样一次目标（固定目标）。"""
-        self._reset_command(env_ids)
 
     def _update_command(self) -> None:
-        """episode 内目标固定，无需中途重采样（保留钩子供课程跳变扩展）。
+        """episode 内目标固定，无需中途重采样（保留钩子供课程跳变扩展）。"""
 
-        时间计数由 CommandTerm 基类推进（per 控制步 dt），这里不自行维护。
-        """
+    def _update_metrics(self) -> None:
+        """无额外命令指标（基类 metrics 为空即可）。"""
 
-    def _rand_uniform(self, env_ids: torch.Tensor, interval: tuple[float, float]) -> torch.Tensor:
+    def _rand_uniform(self, env_ids, interval: tuple[float, float]) -> torch.Tensor:
         """在 [lo, hi] 内按 env_ids 采样。"""
         lo, hi = interval
         return torch.rand(env_ids.shape[0], device=self.device) * (hi - lo) + lo

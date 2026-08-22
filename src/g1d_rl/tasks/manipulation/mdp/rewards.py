@@ -86,13 +86,13 @@ def path_penalty(env, asset_cfg: SceneEntityCfg, frame, command_name, pos_tol, o
 
 
 def joint_out_of_bound(env, asset_cfg: SceneEntityCfg):
-    """关节超限（bool，weight -5 可标量化）。"""
+    """关节超限（bool，weight -5 可标量化）。any 归约到每 env 一标量。"""
     robot = env.scene[asset_cfg.name]
     q = robot.data.joint_pos[:, asset_cfg.joint_ids]
     limits = robot.data.joint_pos_limits[:, asset_cfg.joint_ids]
     lo = limits[:, :, 0] - 1e-3
     hi = limits[:, :, 1] + 1e-3
-    return (q < lo) | (q > hi)
+    return ((q < lo) | (q > hi)).any(dim=-1)
 
 
 def near_bonus(env, asset_cfg: SceneEntityCfg, frame, command_name, near_tol):

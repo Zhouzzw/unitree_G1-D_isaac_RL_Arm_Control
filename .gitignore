@@ -45,3 +45,6 @@ docs/archive
 # 虚拟环境
 rl_env/
 *.venv/
+
+# 训练/验证运行输出
+outputs/
