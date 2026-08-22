@@ -2,13 +2,14 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂 USD **已生成**（`assets/robots/g1d/g1d_left_arm.usd`）、**编译验证已全绿**（M1/M2/M3 全 PASS）、**训练入口已打通**（NaN 双根因修复后 30iter 冒烟全绿：4942 steps/s、episode 331 步、零异常终止）。主线=**发起完整训练**（`train.sh --task G1DArm-Reach`，num_envs 按 8GB 显存定）。详见 [PROGRESS.md](PROGRESS.md)。
+> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂 USD **已生成**（`assets/robots/g1d/g1d_left_arm.usd`）、**编译验证已全绿**（M1/M2/M3 全 PASS）、**训练入口已打通**（NaN 双根因修复后 30iter 冒烟全绿：4942 steps/s、episode 331 步、零异常终止）、**v2 资产权威源已入库**（整机 `g1_d.urdf` 实证与参考 MJCF 同源，见 g1d/README.md）。主线=**发起完整训练**（`train.sh --task G1DArm-Reach`，num_envs 按 8GB 显存定）。详见 [PROGRESS.md](PROGRESS.md)。
 
 ## 文档索引
 
 | 文档 | 说明 |
 |------|------|
 | [PROGRESS.md](PROGRESS.md) | **开发进度日志 + Todo**（新对话先读这个 + 本文件） |
+| [docs/pitfalls_mujoco_to_isaac.md](docs/pitfalls_mujoco_to_isaac.md) | **迁移踩坑实录**（编译验证→训练跑通 ~25 坑：版本/接口/语义/工具链 + 迁移推荐做法，同类项目必读） |
 | [docs/CONTEXT.md](docs/CONTEXT.md) | **术语表 + 决策记录**（grill 后填） |
 | [docs/RL_knowledge_base.md](docs/RL_knowledge_base.md) | **开源知识库**（调研纪要：参考实现/资产来源/待决问题） |
 | [external/unitree_rl_lab/README.md](external/unitree_rl_lab/README.md) | 参考仓库官方说明（Isaac Lab 框架） |
