@@ -1,6 +1,6 @@
 # MuJoCo → Isaac Lab 迁移踩坑实录与推荐做法
 
-> **来源**：G1D 单臂 Reach 项目，2026-08-21 ~ 08-22 从编译验证到 30 iter 冒烟全绿的完整过程，约 25 个真实问题。
+> **来源**：G1D 单臂 Reach 项目，2026-08-21 ~ 08-24 从编译验证到冒烟全绿+可视化联调的完整过程，约 32 个真实问题。
 > **目的**：记录每个问题的现象/根因/解法，并给出迁移类项目的推荐流程，降低后人试错成本。
 > **适用**：① MuJoCo(MJCF) 资产/任务迁移到 Isaac Sim/Lab；② 任何"跨物理引擎资产转换"；③ 追新版本 RL 栈（IsaacLab 0.5x / rsl-rl 5.x）的项目。
 > **配套**：过程细节见 `PROGRESS.md` 快照与 `docs/archive/`（#tag 检索）；环境安装坑另见 `docs/isaac_env_config_note.md`。
@@ -18,10 +18,10 @@
 | 层 | 数量 | 一句话特征 | 详见 |
 |----|------|-----------|------|
 | 版本/接口漂移 | 8 | 参考代码与安装版本的 API 对不上 | §2 |
-| USD 结构语义 | 10 | 手写 usdPhysics 的结构规则，违反即 dof=0 或静默错 | §3 |
+| USD 结构语义 | 13 | 手写 usdPhysics 的结构规则，违反即 dof=0 / 驱动失效 / 多 env 叠点，全静默 | §3 |
 | 引擎默认语义差异 | 3 | MuJoCo 默认 ≠ PhysX 默认，训练期才爆炸 | §4 |
-| 工具链/环境 | 5 | Kit 重型运行时的生态税 | §5 |
-| 方法论 | 4 | 排查方式对了，一半问题提前收敛 | §6 |
+| 工具链/环境 | 7 | Kit 重型运行时的生态税 | §5 |
+| 方法论 | 7 | 排查方式对了，一半问题提前收敛 | §6 |
 
 ---
 
@@ -58,6 +58,17 @@
 
 > 教训：同一次 API 改版里，"旧字段"的命运可以一个自动兼容、一个静默丢弃——不能凭直觉假设弃用策略统一。
 
+### 2.4 rsl-rl ≥ 5.x 评估/回放脚本五条范式（eval 侧）
+
+> eval_reach.py 七连修归并为 5 类 API 范式（2026-08-22 可视化联调实证，全对齐 unitree_rl_lab train/play + isaaclab_tasks）：
+
+1. **确定性推理不用 `alg.act(obs, deterministic=True)`**——`PPO.act(obs)` 5.x 无 deterministic 参数（且会写 transition，是训练采样路径）。用官方 play.py 范式：`policy = runner.get_inference_policy(device=...)`，循环内 `torch.inference_mode()` + `policy(obs)`。
+2. **wrapper 返回 TensorDict**——`RslRlVecEnvWrapper.reset/step` 的 obs 是 `TensorDict(batch=[N])`，平铺张量在 `obs["policy"]` 键下（obs_groups 结构）。按 `obs["policy"].cpu().numpy()[:, 14:17]` 取段，勿直接切 TD。
+3. **hydra 会重解析 sys.argv**——`hydra_task_config` 内部 `hydra.main()` 遇自定义参数（`--num_episodes` 等）报 `unrecognized arguments` SystemExit（症状：启动后静默自退、无 Traceback）。官方解法：`args_cli, hydra_args = parser.parse_known_args()` 后 `sys.argv = [sys.argv[0]] + hydra_args`。
+4. **`hydra_task_config` 返回 None**——它是装饰器：把 cfg 以参数注入你的函数、返回值丢弃。**主逻辑必须整个写在装饰函数体内**，不能在外部 `env_cfg, agent_cfg = _make()`（解包 None 崩）。
+5. **`clip_actions` 传 `agent_cfg.clip_actions`**——wrapper `_modify_action_space` 用其作 `Box(low=-c, high=c)`；传 `True` 布尔 → gymnasium 拒收（`Box high must be numeric, actual type=bool`）。与 train.py 一致（一般 None，跳过改写）。
+6. **跑完必须 `simulation_app.close()`**——否则 Kit 窗口挂住不退出（对齐 train.py 的 `if __name__ == "__main__": main(); simulation_app.close()`）。
+
 ---
 
 ## 3. USD 结构语义类（手写 usdPhysics 必读）
@@ -76,6 +87,9 @@
 | 8 | revolute 的 `physics:axis` 是 token | 传 GfVec3f 报错 | 轴名字符串 `"X"~"-Z"`，做映射函数 |
 | 9 | 限位写 schema 内建属性名 | 写 `physics:lowLimit/highLimit`（非 schema 属性）PhysX 不读 → 限位退化为 ±3.4e38 | `physics:lowerLimit` / `physics:upperLimit`。此版**无需 LimitAPI**（`LimitAPI.Apply` 是多实例签名需带 name，勿误判需要它） |
 | 10 | 限位单位 = 度 | XML range（弧度）直接写入 → PhysX 当度转弧，缩小 ~57.3×（实测 -3.089rad 读回 -0.054rad） | 写入前 `math.degrees()` 换算 |
+| 11 | **关节帧必须携带 body 偏移** | 只把偏移写进 link Xform，joint 的 `localPos0/localRot0` 全 identity → PhysX 求解器 FK 把 link 全部塌缩进父级原点（可视化首验即现形：臂嵌进躯干；dof/限位/step 数值验证**全绿也查不出**） | joint `physics:localPos0/localRot0` = 子 link 相对父级的 pos/quat；MuJoCo joint 默认在 body 原点 → `localPos1/localRot1` 恒 identity；weld 同规则（lp0=root 偏移 `0 0 0.837`） |
+| 12 | **drive 属性名 = `drive:angular:physics:*`（API 实例名在前），type 合法值仅 force/acceleration** | 写成 `physics:drive:angular:*` + type="rotational" → PhysX 建关节时**根本不创建 drive**：位置目标照常进 tensor API 但无人消费（`get_dof_actuation_forces` 恒 0、关节冻结）；Isaac Lab reset 时 `set_dof_stiffnesses` 也救不回——USD 无合法 DriveAPI 则 PhysX 不挂驱动。且运行时日志的 stiffness 表来自 actuator cfg 的 tensor API 回读，**不代表 USD 驱动被认**（假象掩护） | 裸 pxr 用 `UsdPhysics.DriveAPI.Apply(prim, "angular")` + typed setters（自动维护 apiSchemas）；单位每度制（kp/kd ×π/180，maxForce 不变）；补 `physxJoint:maxJointVelocity`（deg/s，大值兜底防速度锁死）。诊断法：`root_physx_view.get_dof_actuation_forces()` + 关重力直写目标看是否收敛（见 scripts/diag_drive.py） |
+| 13 | **多 env 叠同一原点 = 根 link 的 resetXformStack，不是 weld 结构** | 首查线索"手焊 global weld 共享世界锚"**是错的**：root_joint 官方结构下多 env 照样叠点。真正根因=根 link（torso）的 `!resetXformStack!`——语义是忽略父级累计 transform → 根 link 不吃 GridCloner 的 env 偏移（filter_collisions 兜底跨 env 不碰撞 → 训练不炸、纯视觉问题，极易漏检）。反向坑：删 weld → 此版无隐式 fixed base（整机下坠）、`physxArticulation:fixRootLink` 属性不存在；API 移到 /Root → /Root 无 RigidBodyAPI → NotImplementedError | ①fixed-base=官方结构：根 prim 下独立 `root_joint` FixedJoint（body0 留空锚世界、body1=根 link），ArticulationRootAPI+PhysxArticulationAPI 在 root_joint prim 上 ②**根 link 去 resetXformStack**（其余 link 保留防 dof=0），convert 里 `add_link(..., reset_stack=False)` ③判别多 env 叠点：`scene.env_origins` 与 `robot.data.root_pos_w` 对照——origins 正常生成 ≠ 偏移生效，后者才是硬判据 ④注意 `!resetXformStack!` 是 xformOpOrder 里的特殊 token，**GetOrderedXformOps() 不返回它**，须查属性原始值 |
 
 ---
 
@@ -107,9 +121,11 @@
 |---|-----|------|
 | 1 | 裸 python 无 `pxr` 模块 | 两条路：① `scripts/usd_env.sh` 设 `PXR_PLUGINPATH_NAME`（指 usd 插件目录）+ LD 加 conda lib → **免 Kit 秒级迭代**生成/检查 USD；② 完整管线走 `isaaclab.sh -p` 拉起 Kit（冷启动 ~3min，只用于运行时验证） |
 | 2 | isaaclab 深度 import 在 AppLauncher 之前 → 崩 | 所有 isaaclab深层 import 移到 `AppLauncher(...).app` 实例化之后（Isaac 强制时序） |
-| 3 | `isaaclab.sh` 找不到 python | 先 `conda activate env_isaaclab`（脚本依赖 `CONDA_PREFIX`）再 `-p` |
+| 3 | `isaaclab.sh` 找不到 python | 先 `conda activate env_isaaclab`（脚本依赖 `CONDA_PREFIX`）再 `-p`。**后台运行同理**：后台 shell 不继承交互 shell 的 conda，须显式 `source conda.sh && conda activate` 再跑，否则 exit 0 假成功 |
 | 4 | print 输出丢失（重定向文件时） | stdout block-buffer：用 `PYTHONUNBUFFERED=1`；注意 `print(flush=True, ...)` 是 SyntaxError（kwarg 不能在 positional 前） |
 | 5 | `pkill -f <脚本名>` 杀掉自己 | 模式会匹配当前 bash cmdline；先 `pgrep -af` 看清再精确 kill。另：系统进程（firefox 等）挤内存会导致 Isaac 疑似 OOM 暴毙 |
+| 6 | 转换器重生成后产物"没变化" | 入口缺省输出按 CWD 相对路径解析——不带显式 `-o 绝对/仓库相对路径` 会写到别处（实测根目录多出一份新 USD，加载位还是旧文件）；验证改动是否生效先核对**目标路径文件的 mtime** |
+| 7 | tensor API 读数方法名猜错连环 AttributeError | 正确名：求解器侧驱动力=`get_dof_actuation_forces()`（无 `get_dof_forces`）；注意它只报**显式施加力**，implicit drive 内部力恒 0——不能用它判驱动死活 |
 
 ---
 
@@ -120,6 +136,8 @@
 3. **HasAPI 别传简名字符串**。`HasAPI("ArticulationRootAPI")` 返回 False 是误判；应传 `UsdPhysics.ArticulationRootAPI` 类或查 `appliedSchemas`（全名如 `['PhysicsArticulationRootAPI']`）。
 4. **参考优先**。修 bug 以 unitree_rl_lab / 官方 isaaclab_tasks 的现成写法为准，不自造；cfg 版本迁移用官方 `handle_deprecated_*` 入口。
 5. **完整训练前先小规模冒烟**。30 iter 冒烟（4942 steps/s）提前暴露了 NaN，避免 50000 iter 白烧数小时。
+6. **驱动死活用"行为实验"判，不用读数判**。关重力 + 绕过 action manager 直写 `set_joint_position_target`，看关节是否 PD 收敛（加速→过冲→阻尼回落→稳态）——收敛=活、冻结/甩飞=死。读数不可靠：`applied_torque` 是期望值非实际值；`get_dof_actuation_forces` 只报显式施加力恒 0；运行时 stiffness 日志来自 actuator cfg 回读 ≠ USD 被 PhysX 认可。三方对照（tgt_physx / solver_tau / drive_model）+ 行为曲线才是硬证据（scripts/diag_drive.py）。
+7. **单 env 验证全绿 ≠ 多 env 正确**。多 env 叠原点这类问题在 num_envs=1 的编译验证/FK 校验/冒烟里全部隐身；GUI 复验或 `root_pos_w` 跨 env 对照才现形。资产验收协议必须含 num_envs≥2 的位置断言。
 
 ---
 
@@ -151,6 +169,8 @@
 - [ ] PD kp/kd 以真机对齐值为准（本项目 kp200-40 分级来自参考 XML，勿信 URDF 的 damping/friction 手填值）
 - [ ] effort 用 `effort_limit_sim` 新字段；`velocity_limit` 旧字段无效勿设
 - [ ] 固定基座确认 `is_fixed_base=True`（运行时读回）
+- [ ] **drive 结构核对**：USD 里属性名 `drive:angular:physics:*`、type=force、单位 deg 制（inspect 脚本打印）；运行时关重力直写目标验证 PD 收敛
+- [ ] **fixed-base 勿焊 world weld**；多 env 验收含 num_envs≥2 的 root_pos_w 断言（每台应带各自 env 偏移）
 
 ### 阶段 3：版本对策
 
@@ -180,8 +200,8 @@
 | armature | 0.01 | 缺失即 NaN（腕 link 惯量 ~5e-5） |
 | PD | kp 200-40 分级 / kd 分级 | 真机对齐值，来自参考 XML，勿动 |
 | 自碰撞 | 8 body × 28 对全互斥 | FilteredPairsAPI |
-| 冒烟性能 | 4942 steps/s @ num_envs=64 | RTX 4060 Ti 8GB，30 iter |
-| episode | 331 步（上限 400），time_out=1.0 | 零异常终止 |
+| 冒烟性能 | ~34k steps/s（512 env，iter 0.35s） | RTX 4060 Ti 8GB；8-22 塌缩资产基线 4942 steps/s@64env 已作废 |
+| episode | 满 400 步，time_out=1.0，零 NaN | 8-24 关节帧+驱动修复后有效冒烟（reward -8.71→-8.04@30iter 正常起步） |
 | 到位判据 | 位置误差<3cm 且姿态误差<5° | 继承自参考项目（决策 16） |
 
 ---

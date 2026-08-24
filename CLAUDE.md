@@ -2,14 +2,14 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂 USD **已生成**（`assets/robots/g1d/g1d_left_arm.usd`）、**编译验证已全绿**（M1/M2/M3 全 PASS）、**训练入口已打通**（NaN 双根因修复后 30iter 冒烟全绿：4942 steps/s、episode 331 步、零异常终止）、**v2 资产权威源已入库**（整机 `g1_d.urdf` 实证与参考 MJCF 同源，见 g1d/README.md）。主线=**发起完整训练**（`train.sh --task G1DArm-Reach`，num_envs 按 8GB 显存定）。详见 [PROGRESS.md](PROGRESS.md)。
+> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂 USD **已生成并修复关节帧+驱动+双臂重合三大坑**（根因=根 link resetXformStack 忽略 env 偏移；fixed-base 对齐官方 root_joint 结构；FK PASS 0.034m、2env 分离零漂移、30iter 冒烟全绿、GUI 复验通过）、编译验证/训练入口**已打通**、GUI 可视化链路**已验证**（含 gui_guard.sh 看门狗）、**v2 资产权威源已入库**（整机 `g1_d.urdf`，见 g1d/README.md）。**🚀 阻塞全解除，主线=完整训练**（`train.sh --task G1DArm-Reach --num_envs 512 --max_iterations 50000` → eval 验收 ≥90%，详见 [PROGRESS.md](PROGRESS.md) 最新快照）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
 
 ## 文档索引
 
 | 文档 | 说明 |
 |------|------|
 | [PROGRESS.md](PROGRESS.md) | **开发进度日志 + Todo**（新对话先读这个 + 本文件） |
-| [docs/pitfalls_mujoco_to_isaac.md](docs/pitfalls_mujoco_to_isaac.md) | **迁移踩坑实录**（编译验证→训练跑通 ~25 坑：版本/接口/语义/工具链 + 迁移推荐做法，同类项目必读） |
+| [docs/pitfalls_mujoco_to_isaac.md](docs/pitfalls_mujoco_to_isaac.md) | **迁移踩坑实录**（编译验证→训练跑通→可视化联调 ~26 坑 + eval 脚本 API 范式，五类+迁移推荐做法，同类项目必读） |
 | [docs/CONTEXT.md](docs/CONTEXT.md) | **术语表 + 决策记录**（grill 后填） |
 | [docs/RL_knowledge_base.md](docs/RL_knowledge_base.md) | **开源知识库**（调研纪要：参考实现/资产来源/待决问题） |
 | [external/unitree_rl_lab/README.md](external/unitree_rl_lab/README.md) | 参考仓库官方说明（Isaac Lab 框架） |
@@ -85,10 +85,14 @@ G1D_Arm_isaac_RL_ws/
 1. **joint prim 类型名带 `Physics` 前缀**（`PhysicsRevoluteJoint`/`PhysicsFixedJoint`），非 `RevoluteJoint`。PhysX 按 prim 类型名识别关节；写错 = 关节不被认 + dof=0（症状：rigid body nested 警告、Available strings: []）。python 类 `UsdPhysics.RevoluteJoint` 无 `.Apply`（此版），须 `SetTypeName` + `cls(prim)` 兜底。
 2. **joint 必须独立 prim**（兄弟于子 link，dof 名 = prim 名 = `*_joint`），不可贴在 RigidBody 上。
 3. **`ArticulationRootAPI` 施加在根 link 的父 prim 上**（非根 link 本体）——挂在 rigid body 上 PhysicsX 按 maximal-coordinate 树判 `is_fixed_base=False`（isaaclab schemas.py 明确）。且勿同时加到根 link，否则 resolver 报 "multiple articulation roots"。
-4. **每个 RigidBody link 都须 `AddResetXformStackOp()`**，缺则 PhysX 报 "missing xformstack reset" 嵌套警告 + dof=0。
+4. **每个 RigidBody link 都须 `AddResetXformStackOp()`，但根 link（torso）除外**：非根 link 缺则 PhysX 报 "missing xformstack reset" 嵌套警告 + dof=0；根 link 加则忽略父级累计 transform → 不吃 env 克隆偏移（8-24 双臂重合根因，见 #11）。convert 里 `add_link(..., reset_stack=bool)` 参数化。
 5. **link 本地位姿必须恢复 quat**（参考 XML 8 个 link 含非单位 quat）：独立 `AddTranslateOp`+`AddOrientOp`（勿用 XformCommonAPI 欧拉角）；orient op 默认 float 精度用 `Gf.Quatf`。
 6. **joint 限位写 schema 内建属性**：`physics:lowerLimit`/`physics:upperLimit`（**非** `lowLimit`/`highLimit`，后者非 schema 属性 PhysX 读不到→限位退化为 ±3.4e38）。**无需 LimitAPI**（此版 `LimitAPI.Apply` 是多实例签名需带 name；8-21 曾误判）。驱动写 `physics:drive:angular:*`。
 7. **限位单位 = 度（degrees）**：usdPhysics joint 角度限位单位是度，XML `range`/Isaac 内部是弧度。写入前必须 `math.degrees()` 换算，否则 PhysX 当度→转弧缩小 ~57.3×（实测 shoulder_pitch -3.089rad 写成 -3.089 会读回 -0.054rad）。
+8. **关节帧必须携带 body 偏移**：revolute joint 的 `physics:localPos0/localRot0` = 子 link 相对父级的 pos/quat（MuJoCo joint 默认在 body 原点 → `localPos1/localRot1` 恒 identity）。只把偏移写进 link Xform **求解器不读**——PhysX FK 全按关节帧算，帧错 = link 塌缩进父级（dof/限位/step 数值验证全绿也查不出；8-22 可视化首验现形，8-24 已修+FK 数值验收 PASS）。
+9. **drive 属性命名 = `drive:angular:physics:*`（DriveAPI 实例名在前），type 合法值仅 force/acceleration**：写错（如 `physics:drive:angular:*` + type="rotational"）→ PhysX 建关节时根本不创建 drive——位置目标照常进 tensor API 但无人消费（solver_tau≡0、关节冻结），Isaac Lab reset 时 set_dof_stiffnesses 也救不回；且运行时 stiffness 日志来自 actuator cfg 回读 ≠ USD 被认可。单位每度制（kp/kd ×π/180）；补 `physxJoint:maxJointVelocity` 兜底。裸 pxr 用 `UsdPhysics.DriveAPI.Apply(prim, "angular")`。（8-24 实证，详见 pitfalls §3 #12）
+10. **fixed-base 结构 = 官方 root_joint**（8-24 定稿）：根 prim 下**独立** FixedJoint prim（非任何 body 子级），body0 留空 = 锚世界、body1 = 根 link；`ArticulationRootAPI`+`PhysxArticulationAPI` 施加在 **root_joint prim 上**（非根 link、非 /Root）。Isaac Lab `fix_root_link=True` 时 `find_global_fixed_joint_prim` 找「一端 target 的 fixed joint」→ enable → `is_fixed_base=True`。两个错误变体（勿重踩）：① weld 放 torso_link 子级 + API 在 /Root → weld 是 articulation 树内关节，replication 下所有 env 共享同一世界锚 → env_origins 失效；② 删 weld → find_global 找不到 → schemas.py 走「新建关节+API 移父级」分支，而 /Root 无 RigidBodyAPI → NotImplementedError（整机下坠）。`physxArticulation:fixRootLink` 属性此版不存在。
+11. **根 link 勿加 resetXformStack（8-24 双臂重合真正根因）**：`!resetXformStack!` 语义 = 忽略父级累计 transform → 根 link 不继承 GridCloner 的 env 偏移，multi-env 下所有 root 钉死世界原点（GUI 双臂重合；filter_collisions 兜底训练不炸、纯视觉）。非根 link 的 reset 只影响自身渲染堆栈（PhysX FK 走关节帧），保留防 dof=0。实证：仅 torso_link 移除 reset → root_pos_w=[±1,0,0.837] 分离成功、100 步零漂移 + FK PASS(0.034m)。判别：`root_pos_w` 是硬判据，origins 正常生成 ≠ 偏移生效。
 
 ### pxr 免 Kit 导入（生成/检查 USD 秒级迭代）
 ```bash
@@ -114,6 +118,10 @@ bash scripts/train.sh --task XXX   # = python scripts/rsl_rl/train.py --headless
 # 回放/推理
 bash scripts/play.sh --task XXX
 
+# 带窗口回放可视化（GUI）——**必须**套内存看门狗（本机 15.6G RAM，Kit GUI 曾抖死整机）
+bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs 2 --num_episodes 4
+#   看门狗：MemAvailable<1500MB 整组击杀+按脚本名补刀；「无响应」弹窗点等待（首启编译着色器一次性，缓存后秒级）
+
 # 真机部署 / sim2sim，见 external/unitree_rl_lab/README.md（Deploy 章节）
 ```
 
@@ -122,6 +130,6 @@ bash scripts/play.sh --task XXX
 ## 开发注意
 
 - **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
-- **当前阶段状态**：需求已通过 grill 明确（基础 reaching，决策见 `docs/CONTEXT.md` + `docs/adr/`）；env_cfg/mdp 已按参考 config.py 全量填充；**编译验证已全绿**（M1/M2/M3 全 PASS，8/22 run7 实测）；**训练入口已打通**（NaN 双根因修复：actuator `armature=0.01` + USD 自碰撞 28 对全互斥；30iter 冒烟通过）。**主线=发起完整训练**：`train.sh --task G1DArm-Reach` → eval 验收（首次成功率≥90%）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整（冒烟 64 env 通过，1024 需实测）。
+- **当前阶段状态**：需求已通过 grill 明确（基础 reaching，决策见 `docs/CONTEXT.md` + `docs/adr/`）；env_cfg/mdp 已按参考 config.py 全量填充；编译验证/训练入口已打通；GUI 可视化已验证；关节帧+驱动+双臂重合三大坑已修（FK PASS 0.034m、2env 分离零漂移、30iter 冒烟零 NaN、GUI 复验通过，见 PROGRESS 08-24 快照）。**🚀 阻塞全解除，主线=完整训练**：`train.sh --task G1DArm-Reach --num_envs 512 --max_iterations 50000` → eval 验收 ≥90%。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
 - **参考仓库不入库**：`external/` 可重克隆，改 frameworks 应回上游。
 - **代码风格**：python 遵循 [pyproject.toml](src/g1d_rl/pyproject.toml) 的 isort/black + flake8 约定（对齐 unitree_rl_lab）。

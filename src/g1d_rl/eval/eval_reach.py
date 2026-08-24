@@ -12,6 +12,7 @@
 用法：
     conda activate env_isaaclab
     python src/g1d_rl/eval/eval_reach.py --headless --num_episodes 200
+    python src/g1d_rl/eval/eval_reach.py --task G1DArm-Reach --num_envs 2   # GUI 回放可视化
     # 或指定 checkpoint：--checkpoint logs/rsl_rl/G1DArm-Reach/run/model_5000.pt
 """
 from __future__ import annotations
@@ -19,11 +20,15 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import sys
+import time
 
 import numpy as np
 import torch
 
 import gymnasium as gym
+
+from importlib import metadata
 
 from isaaclab.app import AppLauncher
 
@@ -50,7 +55,11 @@ def main():
     parser.add_argument("--task", type=str, default="G1DArm-Reach")
     parser.add_argument("--checkpoint", type=str, default=None, help="显式 checkpoint；缺省取最新")
     AppLauncher.add_app_launcher_args(parser)
-    args_cli = parser.parse_args()
+    # 官方范式（unitree_rl_lab train.py:51-58）：parse_known_args 分离自定义参数与 hydra 覆写，
+    # 并重写 sys.argv 只留 hydra 部分——否则 hydra_task_config 内部 hydra.main() 重解析 argv
+    # 会报 "unrecognized arguments" 直接 SystemExit
+    args_cli, hydra_args = parser.parse_known_args()
+    sys.argv = [sys.argv[0]] + hydra_args
     args_cli.enable_cameras = False
 
     app_launcher = AppLauncher(args_cli)
@@ -59,102 +68,128 @@ def main():
     import g1d_rl.tasks  # noqa: F401  App 启动后注册任务
     from rsl_rl.runners import OnPolicyRunner
     from isaaclab.envs import ManagerBasedRLEnvCfg
-    from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
+    from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper, handle_deprecated_rsl_rl_cfg
     from isaaclab_tasks.utils.hydra import hydra_task_config
 
     @hydra_task_config(args_cli.task, "rsl_rl_cfg_entry_point")
-    def _make(env_cfg: ManagerBasedRLEnvCfg, agent_cfg):
-        return env_cfg, agent_cfg
+    def run_eval(env_cfg: ManagerBasedRLEnvCfg, agent_cfg):
+        """整个评估主体必须放在装饰函数体内：hydra_task_config 以参数注入 cfg，
+        返回值被丢弃（官方 train.py 同构），不能在外部"调用取回"配置。"""
+        env_cfg.scene.num_envs = args_cli.num_envs
+        # 近机位相机：默认 (7.5,7.5,7.5) 看 0.6m 臂太小；对准臂工作空间中心
+        env_cfg.viewer.eye = (1.4, 1.4, 1.1)
+        env_cfg.viewer.lookat = (0.0, 0.0, 0.45)
+        env = gym.make(args_cli.task, cfg=env_cfg)
+        # clip_actions 必须与训练侧一致（agent_cfg 提供，None/float）；
+        # 硬编码 True 会进 gym.spaces.Box(high=bool) 被 gymnasium 拒收（对齐 train.py）
+        env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 
-    env_cfg, agent_cfg = _make()
-    env_cfg.scene.num_envs = args_cli.num_envs
-    env = gym.make(args_cli.task, cfg=env_cfg)
-    env = RslRlVecEnvWrapper(env, clip_actions=True)
+        # 定位 checkpoint
+        if args_cli.checkpoint:
+            ckpt = args_cli.checkpoint
+        else:
+            runs = sorted(glob.glob("logs/rsl_rl/G1DArm-Reach/*/"))
+            if not runs:
+                print("[Error] 未找到 logs/rsl_rl/G1DArm-Reach/*/，请先训练或 --checkpoint 指定")
+                return
+            models = sorted(glob.glob(os.path.join(runs[-1], "model_*.pt")))
+            ckpt = models[-1]
+        print(f"[INFO] Checkpoint: {ckpt}")
 
-    # 定位 checkpoint
-    if args_cli.checkpoint:
-        ckpt = args_cli.checkpoint
-    else:
-        runs = sorted(glob.glob("logs/rsl_rl/G1DArm-Reach/*/"))
-        if not runs:
-            print("[Error] 未找到 logs/rsl_rl/G1DArm-Reach/*/，请先训练或 --checkpoint 指定")
-            return
-        models = sorted(glob.glob(os.path.join(runs[-1], "model_*.pt")))
-        ckpt = models[-1]
-    print(f"[INFO] Checkpoint: {ckpt}")
+        device = agent_cfg.device
+        # deprecated cfg 迁移（stochastic→distribution_cfg 等）：对齐 train.py:109，
+        # 缺则 rsl_rl≥5 构造报 "unexpected keyword argument 'stochastic'"
+        agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, metadata.version("rsl-rl-lib"))
+        runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=".", device=device)
+        runner.load(os.path.abspath(ckpt))
+        # 推理入口：rsl_rl≥5 的 PPO.act 无 deterministic 参数（仅训练采样用），
+        # 确定性推理走官方 play.py 范式 get_inference_policy（内部已 eval_mode）
+        policy = runner.get_inference_policy(device=device)
 
-    device = agent_cfg.device
-    runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=".", device=device)
-    runner.load(os.path.abspath(ckpt))
-
-    # --- 评估循环，从 obs 解包精确指标 ---
-    obs, _ = env.reset()
-    obs = obs.to(device=device)
-    n_env = env.num_envs if hasattr(env, "num_envs") else env.unwrapped.num_envs
-
-    # 每 env 追踪：本 episode 是否已达成（首次）
-    first_hit = np.zeros(n_env, dtype=bool)
-    records = []  # 每个完成 episode: (success, pos_err@hit/first-hit-or-final, orient_err, hit_step)
-
-    total_episodes = 0
-    step_of_ep = np.zeros(n_env, dtype=int)
-
-    while total_episodes < args_cli.num_episodes:
-        with torch.no_grad():
-            actions = runner.alg.act(obs, deterministic=True)
-        obs, reward, dones, infos = env.step(actions)
+        # --- 评估循环，从 obs 解包精确指标 ---
+        obs, _ = env.reset()
         obs = obs.to(device=device)
-        obs_np = obs.cpu().numpy()
+        n_env = env.num_envs if hasattr(env, "num_envs") else env.unwrapped.num_envs
 
-        # 解包末端/目标位姿
-        ee_pos = obs_np[:, _SL["ee_pos"]] * _OBS_SCALE
-        goal_pos = obs_np[:, _SL["goal_pos"]] * _OBS_SCALE
-        ee_q = obs_np[:, _SL["ee_quat"]]
-        goal_q = obs_np[:, _SL["goal_quat"]]
-        pos_err = np.linalg.norm(ee_pos - goal_pos, axis=1)
-        orient_err = _quat_angle(ee_q, goal_q)
-        hit = (pos_err < _POS_TOL) & (orient_err < _ORIENT_TOL)
+        # 每 env 追踪：本 episode 是否已达成（首次）
+        first_hit = np.zeros(n_env, dtype=bool)
+        records = []  # 每个完成 episode: (success, pos_err@hit/first-hit-or-final, orient_err, hit_step)
 
-        # 首次命中记录
-        newly = hit & (~first_hit)
-        for i in np.where(newly)[0]:
-            records.append({
-                "success": True, "pos_err": float(pos_err[i]),
-                "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
-            })
-            first_hit[i] = True
+        total_episodes = 0
+        step_of_ep = np.zeros(n_env, dtype=int)
+        # 实时节拍：按 step_dt 匀速播放（对齐官方 play.py），GUI 下肉眼可跟踪
+        step_dt = env.unwrapped.step_dt
 
-        step_of_ep += 1
+        while total_episodes < args_cli.num_episodes and simulation_app.is_running():
+            t_start = time.time()
+            with torch.inference_mode():
+                actions = policy(obs)
+                obs, reward, dones, infos = env.step(actions)
+            obs = obs.to(device=device)
+            # rsl_rl≥5 wrapper 返回 TensorDict（obs_groups），平铺 28 维张量在 "policy" 键下
+            obs_np = obs["policy"].cpu().numpy()
 
-        # 处理 episode 结束（time_out）
-        done_ids = np.where(dones.cpu().numpy())[0]
-        for i in done_ids:
-            total_episodes += 1
-            if not first_hit[i]:
+            # 解包末端/目标位姿
+            ee_pos = obs_np[:, _SL["ee_pos"]] * _OBS_SCALE
+            goal_pos = obs_np[:, _SL["goal_pos"]] * _OBS_SCALE
+            ee_q = obs_np[:, _SL["ee_quat"]]
+            goal_q = obs_np[:, _SL["goal_quat"]]
+            pos_err = np.linalg.norm(ee_pos - goal_pos, axis=1)
+            orient_err = _quat_angle(ee_q, goal_q)
+            hit = (pos_err < _POS_TOL) & (orient_err < _ORIENT_TOL)
+
+            # 首次命中记录
+            newly = hit & (~first_hit)
+            for i in np.where(newly)[0]:
                 records.append({
-                    "success": False, "pos_err": float(pos_err[i]),
+                    "success": True, "pos_err": float(pos_err[i]),
                     "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
                 })
-            first_hit[i] = False
-            step_of_ep[i] = 0
+                first_hit[i] = True
 
-    # --- 汇总验收指标 ---
-    ok = sum(r["success"] for r in records)
-    n = len(records)
-    succ_rate = ok / n if n else 0.0
-    avg_pos = np.mean([r["pos_err"] for r in records])
-    avg_orient = np.mean([r["orient_err"] for r in records])
-    hits = [r["hit_step"] for r in records if r["success"]]
-    avg_hit_step = np.mean(hits) if hits else float("nan")
+            step_of_ep += 1
 
-    print(f"\n================  G1DArm-Reach 评估  ================")
-    print(f"episodes : {n}")
-    print(f"首次成功率: {succ_rate*100:.1f} %   (验收 ≥90%)")
-    print(f"mean pos_err   : {avg_pos*100:.2f} cm   (容差 3cm)")
-    print(f"mean orient_err: {np.degrees(avg_orient):.2f} °    (容差 5°)")
-    print(f"mean 到位步数  : {avg_hit_step:.1f} 步 @20ms")
-    print(f"成功率{'达成 ✅' if succ_rate >= 0.9 else '未达成 ❌'}")
+            # 处理 episode 结束（time_out）
+            done_ids = np.where(dones.cpu().numpy())[0]
+            for i in done_ids:
+                total_episodes += 1
+                if not first_hit[i]:
+                    records.append({
+                        "success": False, "pos_err": float(pos_err[i]),
+                        "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
+                    })
+                first_hit[i] = False
+                step_of_ep[i] = 0
+
+            # 实时节拍：补齐本步剩余时间，GUI 下按真实速率播放
+            time.sleep(max(0.0, step_dt - (time.time() - t_start)))
+
+        # --- 汇总验收指标 ---
+        ok = sum(r["success"] for r in records)
+        n = len(records)
+        succ_rate = ok / n if n else 0.0
+        avg_pos = np.mean([r["pos_err"] for r in records])
+        avg_orient = np.mean([r["orient_err"] for r in records])
+        hits = [r["hit_step"] for r in records if r["success"]]
+        avg_hit_step = np.mean(hits) if hits else float("nan")
+
+        print(f"\n================  G1DArm-Reach 评估  ================")
+        print(f"episodes : {n}")
+        print(f"首次成功率: {succ_rate*100:.1f} %   (验收 ≥90%)")
+        print(f"mean pos_err   : {avg_pos*100:.2f} cm   (容差 3cm)")
+        print(f"mean orient_err: {np.degrees(avg_orient):.2f} °    (容差 5°)")
+        print(f"mean 到位步数  : {avg_hit_step:.1f} 步 @20ms")
+        print(f"成功率{'达成 ✅' if succ_rate >= 0.9 else '未达成 ❌'}")
+
+        # 可视化检验核心 UX：跑完保持窗口可交互，自由拖视角检查；关窗即退出
+        print("\n[INFO] 评估完成——场景保持可交互，可自由拖动/缩放视角检查；关闭窗口退出")
+        while simulation_app.is_running():
+            simulation_app.update()
+
+    run_eval()
+    return simulation_app
 
 
 if __name__ == "__main__":
-    main()
+    simulation_app = main()
+    simulation_app.close()  # 不显式关闭则 Kit 窗口跑完挂住不退出（对齐 train.py）

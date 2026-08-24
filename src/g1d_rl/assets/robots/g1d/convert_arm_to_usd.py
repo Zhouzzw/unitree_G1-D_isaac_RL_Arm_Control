@@ -154,6 +154,22 @@ def _set_physics_attr(prim, name: str, value, vtype=None):
     attr.Set(value)
 
 
+def _set_joint_frame(prim, pos0, rot0, pos1=(0.0, 0.0, 0.0), rot1=(1.0, 0.0, 0.0, 0.0)):
+    """写关节双端帧 physics:localPos0/localRot0（body0 侧）与 localPos1/localRot1（body1 侧）。
+
+    **关键**：PhysX FK 全按关节帧算，link/joint prim 上的 Xform op 求解器**不读**
+    ——帧缺失（恒 identity）= 子 link 塌缩进父级原点（8-22 可视化首验现形：
+    臂嵌躯干；dof/限位/step 数值验证全绿也查不出）。rot 为 (w,x,y,z)，与
+    mujoco quat / Gf.Quatf 同序；localRot 类型 quatusd 必须显式声明。
+    """
+    from pxr import Gf, Sdf
+
+    _set_physics_attr(prim, "localPos0", Gf.Vec3f(*pos0), Sdf.ValueTypeNames.Float3)
+    _set_physics_attr(prim, "localRot0", Gf.Quatf(*rot0), Sdf.ValueTypeNames.Quatf)
+    _set_physics_attr(prim, "localPos1", Gf.Vec3f(*pos1), Sdf.ValueTypeNames.Float3)
+    _set_physics_attr(prim, "localRot1", Gf.Quatf(*rot1), Sdf.ValueTypeNames.Quatf)
+
+
 def _apply_joint_limits(prim, low: float, high: float):
     """对 joint prim 施加限位（physics:lowerLimit / physics:upperLimit）。
 
@@ -170,16 +186,39 @@ def _apply_joint_limits(prim, low: float, high: float):
 
 
 def _apply_joint_drive(prim, jname: str, kp_map: dict, kd_map: dict, effort: float):
-    """对 joint prim 施加位置驱动（physics:drive:angular:* 原生属性）。
+    """对 joint prim 施加位置驱动（UsdPhysics.DriveAPI angular 多实例通道）。
 
-    drive 基名 = `physics:drive:angular`（旋转驱动通道）。类型 token / 刚度 / 阻尼 / 最大力。
+    **关键（8-24 驱动失效根因）**：drive 属性全名必须是 `drive:angular:physics:*`
+    （DriveAPI 多实例命名空间在前、physics 在后，Apply("angular") 自动维护
+    apiSchemas），type 合法 token 只有 force/acceleration。此前误写成
+    `physics:drive:angular:*` + type="rotational"——属性名与类型双错 → PhysX
+    建关节时根本没创建 drive：位置目标照常进 tensor API 但无人消费
+    （get_dof_actuation_forces 恒 0、关节冻结）；Isaac Lab reset 时
+    set_dof_stiffnesses 也救不回（USD 无合法 DriveAPI → PhysX 不挂驱动）。
+    实测诊断脚本 scripts/diag_drive.py 实验 C 现形。
+
+    **单位**：USD drive 刚度/阻尼是每度制（N·m/deg、N·m·s/deg——IsaacLab
+    schemas.py 写入前 ×π/180 同规则）；XML kp/kd 是 rad 制 → 写入前换算。
+    maxForce 单位不变（N·m）。targetPosition/targetVelocity 显式补 0 默认。
+    physxJoint:maxJointVelocity 是 PhysX 驱动性能包络的最大速度（deg/s），
+    显式写大值兜底，防个别版本缺省按 0 处理把关节速度锁死。
     """
-    from pxr import Sdf
+    from pxr import Sdf, UsdPhysics
 
-    _set_physics_attr(prim, "drive:angular:type", "rotational", Sdf.ValueTypeNames.Token)
-    _set_physics_attr(prim, "drive:angular:stiffness", float(kp_map.get(jname, 0.0)))
-    _set_physics_attr(prim, "drive:angular:damping", float(kd_map.get(jname, 0.0)))
-    _set_physics_attr(prim, "drive:angular:maxForce", float(effort))
+    kp_deg = float(kp_map.get(jname, 0.0)) * math.pi / 180.0
+    kd_deg = float(kd_map.get(jname, 0.0)) * math.pi / 180.0
+    drive = UsdPhysics.DriveAPI.Apply(prim, "angular")
+    drive.CreateTypeAttr("force")
+    drive.CreateStiffnessAttr(kp_deg)
+    drive.CreateDampingAttr(kd_deg)
+    drive.CreateMaxForceAttr(float(effort))
+    drive.CreateTargetPositionAttr(0.0)
+    drive.CreateTargetVelocityAttr(0.0)
+
+    mv = prim.GetAttribute("physxJoint:maxJointVelocity")
+    if not mv:
+        mv = prim.CreateAttribute("physxJoint:maxJointVelocity", Sdf.ValueTypeNames.Float)
+    mv.Set(1.0e8)
 
 
 def _apply_joint_schema(stage, prim, joint_type: str):
@@ -223,16 +262,10 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
     UsdGeom.SetStageUpAxis(stage, "Z")
 
     world = UsdGeom.Xform.Define(stage, "/Root")
-    # **关键**：ArticulationRootAPI 施加在根 link(torso) 的**父** prim(/Root)，而非 torso 本体。
-    #   —— PhysX 对「fixed joint 挂在 rigid body 上」会按 maximal-coordinate 树处理而非 fixed-base；
-    #      把 articulation root 移到父级才判 is_fixed_base=True（isaaclab schemas.py 明确说明）。
-    #   勿再对 torso 施加（否则 resolver 报 "multiple articulation roots"）。
-    UsdPhysics.ArticulationRootAPI.Apply(world.GetPrim())
-    if PhysxSchema is not None:
-        try:
-            PhysxSchema.PhysxArticulationAPI.Apply(world.GetPrim())
-        except Exception:  # noqa: BLE001
-            pass
+    # ArticulationRootAPI/PhysxArticulationAPI **不**施加在 /Root（8-24 定稿）：
+    # 官方 UrdfConverter(fix_base=True) 产物把这两个 API 施加在 root_joint prim 上
+    # （见下方 root_joint 段）。若施加在 /Root，weld 会被 PhysX 当 articulation 树内
+    # 关节 → replication 下所有 env 共享同一世界锚 → env_origins 失效（双臂重合）。
     stage.SetDefaultPrim(world.GetPrim())  # defaultPrim 指向 /Root，Isaac Articulation 定位根必需
 
     _stl_cache: dict = {}
@@ -284,13 +317,18 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         q = link.quat  # mujoco (w, x, y, z)；orient op 默认 float 精度，配 Gf.Quatf
         o_op.Set(Gf.Quatf(q[0], q[1], q[2], q[3]))
 
-    def add_link(prim_path, link: Link):
+    def add_link(prim_path, link: Link, reset_stack: bool = True):
         xform = UsdGeom.Xform.Define(stage, prim_path)
         body_paths[link.name] = prim_path
         set_link_xform(xform, link)
         # PhysX 要求层级中每个 RigidBody 都重置 xformStack
         # （缺否则报 "missing xformstack reset"、按嵌套 rigid body 解析 → dof=0）
-        UsdGeom.XformCommonAPI(xform).SetResetXformStack(True)
+        # **但根 link（torso）必须 reset_stack=False**（8-24 双臂重合根因实证）：
+        #   resetXformStack 语义 = 忽略父级累计 transform → 根 link 不继承 env 克隆
+        #   偏移 → multi-env 下所有 root 钉死世界原点（GUI 双臂重合）。非根 link 的
+        #   reset 只影响自身渲染堆栈，PhysX FK 走关节帧不受影响，保留防 dof=0。
+        if reset_stack:
+            UsdGeom.XformCommonAPI(xform).SetResetXformStack(True)
         UsdPhysics.RigidBodyAPI.Apply(xform.GetPrim())
         mass = UsdPhysics.MassAPI.Apply(xform.GetPrim())
         mass.CreateMassAttr().Set(link.mass)
@@ -311,6 +349,9 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         """
         jx = UsdGeom.Xform.Define(stage, jpath)
         set_link_xform(jx, child)
+        # 关节帧 = FK 数据源（Xform 求解器不读）：frame0 相对父 body0 = 子 body 本地位姿
+        # （mujoco body pos/quat）；frame1 相对子 body1 恒 identity（joint 在 body 原点）
+        _set_joint_frame(jx.GetPrim(), child.pos, child.quat)
         jnt = _apply_joint_schema(stage, jx.GetPrim(), "RevoluteJoint")
         jnt.CreateBody0Rel().AddTarget(parent_path)
         jnt.CreateBody1Rel().AddTarget(child_path)
@@ -322,15 +363,33 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         _apply_joint_drive(jx.GetPrim(), jname, kp_map, kd_map, child.joint_effort)
         return jnt
 
-    # --- 根 link（torso）：RigidBody + Mass（ArticulationRootAPI 已上移到 /Root）---
-    torso_xf = add_link("/Root/torso_link", torso)
-    # fix_base：独立 FixedJoint weld 锚 torso→世界（Body1 留空即锚到 stage 世界根）。
-    # **关键**：weld 必须是 torso_link 的**子 prim**——Isaac 判 is_fixed_base 用
-    # `find_global_fixed_joint_prim(PrimRange(根 prim))`，只搜根子树内单身体 joint；
-    # 若把 weld 放成 /Root 下兄弟，就不会被找到 → is_fixed_base=False（手臂自由下坠）。
-    weld_x = UsdGeom.Xform.Define(stage, "/Root/torso_link/weld_torso_world")
-    weld = _apply_joint_schema(stage, weld_x.GetPrim(), "FixedJoint")
-    weld.CreateBody0Rel().AddTarget("/Root/torso_link")
+    # --- 根 link（torso）：RigidBody + Mass ---
+    # 根 link 跳过 resetXformStack（8-24 双臂重合根因，见 add_link 注释）
+    add_link("/Root/torso_link", torso, reset_stack=False)
+
+    # --- fix_base：root_joint 结构（8-24 对照官方定稿）---
+    # 官方 UrdfConverter(fix_base=True) 产物结构（/tmp/urdf_probe/mini_fixbase.usd 实证）：
+    #   根 prim 下独立 FixedJoint prim `root_joint`（非任何 body 子级），
+    #   body0 留空 = 锚定世界、body1 = 根 link；
+    #   **ArticulationRootAPI + PhysxArticulationAPI 施加在 root_joint prim 上**。
+    # Isaac Lab fix_root_link=True 时 find_global_fixed_joint_prim 在根子树内找
+    # 「一端 target 的 fixed joint」→ 命中 root_joint → enable → is_fixed_base=True。
+    # 此前两版错误：
+    #   ① weld 放 torso_link 子级 + API 在 /Root → weld 是 articulation 树内关节，
+    #     replication 下所有 env 共享同一世界锚 → env_origins 失效（GUI 双臂重合）；
+    #   ② 干脆删 weld → find_global_fixed_joint_prim 找不到 → schemas.py 走「新建关节
+    #     + API 移到父级」分支，而 /Root 无 RigidBodyAPI → NotImplementedError（整机下坠）。
+    root_joint_x = UsdGeom.Xform.Define(stage, "/Root/root_joint")
+    root_joint = _apply_joint_schema(stage, root_joint_x.GetPrim(), "FixedJoint")
+    # body0 留空 = 锚定世界；body1 = 根 link（官方同构：body0=[] body1=base_link）
+    root_joint.CreateBody1Rel().AddTarget("/Root/torso_link")
+    root_joint.CreateJointEnabledAttr().Set(True)
+    UsdPhysics.ArticulationRootAPI.Apply(root_joint_x.GetPrim())
+    if PhysxSchema is not None:
+        try:
+            PhysxSchema.PhysxArticulationAPI.Apply(root_joint_x.GetPrim())
+        except Exception:  # noqa: BLE001
+            pass
 
     def walk(parent_prim_path, link: Link):
         for child in link.children:
