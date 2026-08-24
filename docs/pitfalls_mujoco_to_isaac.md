@@ -1,6 +1,6 @@
 # MuJoCo → Isaac Lab 迁移踩坑实录与推荐做法
 
-> **来源**：G1D 单臂 Reach 项目，2026-08-21 ~ 08-24 从编译验证到冒烟全绿+可视化联调的完整过程，约 32 个真实问题。
+> **来源**：G1D 单臂 Reach 项目，2026-08-21 ~ 08-24 从编译验证到冒烟全绿+可视化联调的完整过程，40 余个真实问题。
 > **目的**：记录每个问题的现象/根因/解法，并给出迁移类项目的推荐流程，降低后人试错成本。
 > **适用**：① MuJoCo(MJCF) 资产/任务迁移到 Isaac Sim/Lab；② 任何"跨物理引擎资产转换"；③ 追新版本 RL 栈（IsaacLab 0.5x / rsl-rl 5.x）的项目。
 > **配套**：过程细节见 `PROGRESS.md` 快照与 `docs/archive/`（#tag 检索）；环境安装坑另见 `docs/isaac_env_config_note.md`。
@@ -20,8 +20,8 @@
 | 版本/接口漂移 | 8 | 参考代码与安装版本的 API 对不上 | §2 |
 | USD 结构语义 | 13 | 手写 usdPhysics 的结构规则，违反即 dof=0 / 驱动失效 / 多 env 叠点，全静默 | §3 |
 | 引擎默认语义差异 | 3 | MuJoCo 默认 ≠ PhysX 默认，训练期才爆炸 | §4 |
-| 工具链/环境 | 7 | Kit 重型运行时的生态税 | §5 |
-| 方法论 | 7 | 排查方式对了，一半问题提前收敛 | §6 |
+| 工具链/环境 | 10 | Kit 重型运行时的生态税（含 GUI 内存/进程治理） | §5 |
+| 方法论 | 8 | 排查方式对了，一半问题提前收敛 | §6 |
 
 ---
 
@@ -126,6 +126,9 @@
 | 5 | `pkill -f <脚本名>` 杀掉自己 | 模式会匹配当前 bash cmdline；先 `pgrep -af` 看清再精确 kill。另：系统进程（firefox 等）挤内存会导致 Isaac 疑似 OOM 暴毙 |
 | 6 | 转换器重生成后产物"没变化" | 入口缺省输出按 CWD 相对路径解析——不带显式 `-o 绝对/仓库相对路径` 会写到别处（实测根目录多出一份新 USD，加载位还是旧文件）；验证改动是否生效先核对**目标路径文件的 mtime** |
 | 7 | tensor API 读数方法名猜错连环 AttributeError | 正确名：求解器侧驱动力=`get_dof_actuation_forces()`（无 `get_dof_forces`）；注意它只报**显式施加力**，implicit drive 内部力恒 0——不能用它判驱动死活 |
+| 8 | **Kit GUI 首启把整机抖到强制重启**（15.6G RAM+2G swap 被着色器编译瞬间吃光，2026-08-22 实证） | 所有带窗口的 Isaac 启动一律套内存看门狗 `scripts/gui_guard.sh`：MemAvailable<1500MB 即整组击杀（`setsid` 组杀 + 按脚本名补刀，防 Kit 自建进程组漏杀）；首次编译着色器一次性、缓存后秒级，「无响应」弹窗点等待 |
+| 9 | **诊断/评估进程残留**：Kit 进程挂死不退、悄悄占内存显存 → 后续训练 CUDA OOM，或新 GUI 被看门狗击杀（exit 42）、报 "another kit process is locking it" | 脚本用 try/except/finally 保证 `simulation_app.close()` 必达（**勿在 close 前调会抛错的清理**，如 `scene.clear()` 抛 AttributeError 即挂死）；每次跑 GUI/训练前巡检 `ps` + MemAvailable + nvidia-smi，残留 `pkill -9 -f <脚本名>` 清掉后再启动 |
+| 10 | 双 Kit 实例并发互锁：kvdb 锁警告 + 显存两份叠加（8GB 卡必炸） | 同机同时只跑一个 Kit 实例；并行需求走单实例内多 num_envs，不开两个进程 |
 
 ---
 
@@ -138,6 +141,7 @@
 5. **完整训练前先小规模冒烟**。30 iter 冒烟（4942 steps/s）提前暴露了 NaN，避免 50000 iter 白烧数小时。
 6. **驱动死活用"行为实验"判，不用读数判**。关重力 + 绕过 action manager 直写 `set_joint_position_target`，看关节是否 PD 收敛（加速→过冲→阻尼回落→稳态）——收敛=活、冻结/甩飞=死。读数不可靠：`applied_torque` 是期望值非实际值；`get_dof_actuation_forces` 只报显式施加力恒 0；运行时 stiffness 日志来自 actuator cfg 回读 ≠ USD 被 PhysX 认可。三方对照（tgt_physx / solver_tau / drive_model）+ 行为曲线才是硬证据（scripts/diag_drive.py）。
 7. **单 env 验证全绿 ≠ 多 env 正确**。多 env 叠原点这类问题在 num_envs=1 的编译验证/FK 校验/冒烟里全部隐身；GUI 复验或 `root_pos_w` 跨 env 对照才现形。资产验收协议必须含 num_envs≥2 的位置断言。
+8. **渲染位姿是资产正确性的照妖镜，且查询 API 会撒谎**。dof/限位/step/FK 数值断言全绿仍可能「臂嵌躯干」（关节帧错，§3 #11）或多 env 叠点（resetXformStack，§3 #13）——资产验收必须含 GUI 肉眼复验 + num_envs≥2 的 `root_pos_w` 断言。排查前先确认「工具查的是什么」：`GetOrderedXformOps()` **不返回** `!resetXformStack!` 这类特殊 token，只看 API 返回值会误判「没有 reset」，须直查 `xformOpOrder` 属性原始值——本次排查因此多绕数轮。
 
 ---
 
@@ -151,7 +155,7 @@
 
 - 有 URDF 就别手写 USD：官方 importer 自动保证 §3 的全部结构规则。
 - 只有 MJCF 时，考虑先写小脚本 MJCF→URDF（简单运动链半天工作量），再走 importer 两跳成熟桥。
-- 若被迫手写 USD：预期 12+ 轮迭代，先把 §3 十条规则表贴在手边，并按下述阶段 1 先建断言。
+- 若被迫手写 USD：预期 12+ 轮迭代，先把 §3 十三条规则表贴在手边，并按下述阶段 1 先建断言。
 - **跨引擎参数直搬前先验证同源性**：逐项比对关节限位/质量/惯性（本项目实例：g1_d.urdf 与 g1_left_arm.xml 限位 7/7 逐位一致，证实同一数据源，参数可直搬）。
 
 ### 阶段 1：动工前先写验收断言（TDD 式）
@@ -170,7 +174,7 @@
 - [ ] effort 用 `effort_limit_sim` 新字段；`velocity_limit` 旧字段无效勿设
 - [ ] 固定基座确认 `is_fixed_base=True`（运行时读回）
 - [ ] **drive 结构核对**：USD 里属性名 `drive:angular:physics:*`、type=force、单位 deg 制（inspect 脚本打印）；运行时关重力直写目标验证 PD 收敛
-- [ ] **fixed-base 勿焊 world weld**；多 env 验收含 num_envs≥2 的 root_pos_w 断言（每台应带各自 env 偏移）
+- [ ] **fixed-base = 官方 root_joint 结构**（根 prim 下独立 FixedJoint prim、body0 留空锚世界、双 API 施加在 joint prim 上）**+ 根 link 去 resetXformStack**（非根 link 保留防 dof=0）；多 env 验收含 num_envs≥2 的 root_pos_w 断言（每台应带各自 env 偏移）
 
 ### 阶段 3：版本对策
 
@@ -206,4 +210,4 @@
 
 ---
 
-*整理自 2026-08-22 会话复盘；问题明细的原始记录见 `PROGRESS.md` 各快照及 `docs/archive/INDEX.md`。*
+*整理自 2026-08-22 ~ 08-24 会话复盘（可视化联调三阶段：链路搭建 → 关节帧/驱动 → 多 env 叠点）；问题明细的原始记录见 `PROGRESS.md` 各快照及 `docs/archive/INDEX.md`。*
