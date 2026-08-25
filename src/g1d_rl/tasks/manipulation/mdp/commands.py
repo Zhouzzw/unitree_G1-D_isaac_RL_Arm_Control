@@ -9,8 +9,8 @@
 语义：目标「每次 reset 采样一次，episode 内固定」（基础 reaching，决策「随机目标」）。
 故 resampling_time_range 取 = episode 时长 → CommandManager 只在 reset 时重采样。
 
-⚠️ 零资源阶段未编译验证：需在 Isaac Lab 环境核对 CommandTerm 接口
-  （_resample_command / _update_command / compute 约定）。
+✅ 状态（8-25）：CommandTerm 接口已随完整训练实战验证；debug_vis 目标红球已接
+  （VisualizationMarkers 每帧同步到采样目标 world 位姿，修复 GUI 里目标钉死问题）。
 """
 from __future__ import annotations
 
@@ -19,7 +19,10 @@ from dataclasses import MISSING
 import torch
 
 from isaaclab.managers import CommandTerm, CommandTermCfg
+from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
+from isaaclab.markers.config import SPHERE_MARKER_CFG
 from isaaclab.utils import configclass
+from isaaclab.utils.math import combine_frame_transforms
 
 
 def quat_from_rx_rz(roll: torch.Tensor, theta: torch.Tensor) -> torch.Tensor:
@@ -72,6 +75,8 @@ class TargetPoseCommand(CommandTerm):
         CommandTerm.__init__(self, cfg, env)
         # 命令缓冲 (num_envs, 7)：[pos(3), quat(4)]；重采样计时由基类 time_left 维护
         self._command = torch.zeros((env.num_envs, 7), device=self.device, dtype=torch.float32)
+        # 机器人引用：debug_vis 每帧把目标变换到世界系需要 root 位姿
+        self.robot = env.scene[cfg.asset_name]
 
     """
     Properties.
@@ -111,6 +116,29 @@ class TargetPoseCommand(CommandTerm):
     def _update_metrics(self) -> None:
         """无额外命令指标（基类 metrics 为空即可）。"""
 
+    def _set_debug_vis_impl(self, debug_vis: bool) -> None:
+        """创建/隐藏目标可视化球（框架 CommandTerm debug_vis 钩子）。"""
+        if debug_vis:
+            if not hasattr(self, "goal_pose_visualizer"):
+                self.goal_pose_visualizer = VisualizationMarkers(self.cfg.goal_pose_visualizer_cfg)
+            self.goal_pose_visualizer.set_visibility(True)
+        else:
+            if hasattr(self, "goal_pose_visualizer"):
+                self.goal_pose_visualizer.set_visibility(False)
+
+    def _debug_vis_callback(self, event) -> None:
+        """每帧把目标红球摆到当前采样目标的 world 位姿（root 系 → 世界系）。"""
+        if not self.robot.is_initialized:
+            return
+        # 命令 = root 相对 pos + world 系 quat（obs/reward 同语义）；root_quat≈identity（fix-base 正立）
+        pos_w, quat_w = combine_frame_transforms(
+            self.robot.data.root_pos_w,
+            self.robot.data.root_quat_w,
+            self._command[:, :3],
+            self._command[:, 3:],
+        )
+        self.goal_pose_visualizer.visualize(pos_w, quat_w)
+
     def _rand_uniform(self, env_ids, interval: tuple[float, float]) -> torch.Tensor:
         """在 [lo, hi] 内按 env_ids 采样。"""
         lo, hi = interval
@@ -126,3 +154,7 @@ class TargetPoseCommandCfg(CommandTermCfg):
     ranges: ReachGoalRanges = MISSING
     resampling_time_range: tuple[float, float] = MISSING
     num_commands: int = 7  # [pos(3), quat(4)]
+    debug_vis: bool = False  # 目标可视球（GUI/回放验收时开；headless 训练开销可忽略）
+    goal_pose_visualizer_cfg: VisualizationMarkersCfg = SPHERE_MARKER_CFG.replace(
+        prim_path="/Visuals/Command/goal_pose"
+    )

@@ -37,16 +37,16 @@ class BasePPORunnerCfg(RslRlOnPolicyRunnerCfg):
     )
 
     algorithm = RslRlPpoAlgorithmCfg(
-        value_loss_coef=1.0,
-        use_clipped_value_loss=True,
-        clip_param=0.2,
-        entropy_coef=0.01,
-        num_learning_epochs=5,
-        num_mini_batches=4,
-        learning_rate=1.0e-3,
-        schedule="adaptive",
-        gamma=0.99,
-        lam=0.95,
-        desired_kl=0.01,
-        max_grad_norm=1.0,
+        value_loss_coef        = 1.0,        # 评委网络的损失权重
+        use_clipped_value_loss = True,       # 使用截断的值损失（PPO算法稳定训练的核心技巧之一）
+        clip_param             = 0.2,        # 限制每次更新策略的幅度
+        entropy_coef           = 0.01,       # 熵系数，鼓励机器人探索新动作
+        num_learning_epochs    = 5,          # 把收集到的数据重复学习5遍
+        num_mini_batches       = 4,          # 把一批数据切成4个小块分别学习
+        learning_rate          = 1.0e-3,     # 学习率（步长）
+        schedule               = "adaptive", # 自适应调整学习率
+        gamma                  = 0.99,       # 折扣因子，越接近1越看重长远利益
+        lam                    = 0.95,       # GAE参数，平衡偏差和方差
+        desired_kl             = 0.01,       # 期望的KL散度，用于自适应学习率调整
+        max_grad_norm          = 1.0,        # 梯度裁剪，防止梯度爆炸
     )

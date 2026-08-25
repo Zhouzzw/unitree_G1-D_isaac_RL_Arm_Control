@@ -65,6 +65,15 @@ def main():
     app_launcher = AppLauncher(args_cli)
     simulation_app = app_launcher.app
 
+    # 诊断钩子：G1D_EVAL_DUMP_STACK=1 时 120s 后自 dump Python 栈（不退出），
+    # 用于定位 headless env 创建卡死点（卡在 C 扩展调用时栈仍会打印调用帧）。
+    import faulthandler
+    import os
+
+    if os.environ.get("G1D_EVAL_DUMP_STACK"):
+        print("[INFO] faulthandler armed: dump stack after 120s", flush=True)
+        faulthandler.dump_traceback_later(120, exit=False)
+
     import g1d_rl.tasks  # noqa: F401  App 启动后注册任务
     from rsl_rl.runners import OnPolicyRunner
     from isaaclab.envs import ManagerBasedRLEnvCfg
@@ -92,9 +101,12 @@ def main():
             if not runs:
                 print("[Error] 未找到 logs/rsl_rl/G1DArm-Reach/*/，请先训练或 --checkpoint 指定")
                 return
-            models = sorted(glob.glob(os.path.join(runs[-1], "model_*.pt")))
+            # 数值排序取最新：lexicographic sort 会把 model_9900 排到 model_49999 之后
+            # （'9'>'4'），导致取到中途策略（8-25 曾误用 9900 算出 70.1%）。
+            models = sorted(glob.glob(os.path.join(runs[-1], "model_*.pt")),
+                            key=lambda p: int(os.path.basename(p).split("_")[1].split(".")[0]))
             ckpt = models[-1]
-        print(f"[INFO] Checkpoint: {ckpt}")
+        print(f"[INFO] Checkpoint: {ckpt}", flush=True)
 
         device = agent_cfg.device
         # deprecated cfg 迁移（stochastic→distribution_cfg 等）：对齐 train.py:109，
@@ -144,6 +156,7 @@ def main():
                 records.append({
                     "success": True, "pos_err": float(pos_err[i]),
                     "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
+                    "goal": goal_pos[i].tolist(),
                 })
                 first_hit[i] = True
 
@@ -157,6 +170,7 @@ def main():
                     records.append({
                         "success": False, "pos_err": float(pos_err[i]),
                         "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
+                        "goal": goal_pos[i].tolist(),
                     })
                 first_hit[i] = False
                 step_of_ep[i] = 0
@@ -173,18 +187,50 @@ def main():
         hits = [r["hit_step"] for r in records if r["success"]]
         avg_hit_step = np.mean(hits) if hits else float("nan")
 
-        print(f"\n================  G1DArm-Reach 评估  ================")
-        print(f"episodes : {n}")
-        print(f"首次成功率: {succ_rate*100:.1f} %   (验收 ≥90%)")
-        print(f"mean pos_err   : {avg_pos*100:.2f} cm   (容差 3cm)")
-        print(f"mean orient_err: {np.degrees(avg_orient):.2f} °    (容差 5°)")
-        print(f"mean 到位步数  : {avg_hit_step:.1f} 步 @20ms")
-        print(f"成功率{'达成 ✅' if succ_rate >= 0.9 else '未达成 ❌'}")
+        print(f"\n================  G1DArm-Reach 评估  ================", flush=True)
+        print(f"episodes : {n}", flush=True)
+        print(f"首次成功率: {succ_rate*100:.1f} %   (验收 ≥90%)", flush=True)
+        print(f"mean pos_err   : {avg_pos*100:.2f} cm   (容差 3cm)", flush=True)
+        print(f"mean orient_err: {np.degrees(avg_orient):.2f} °    (容差 5°)", flush=True)
+        print(f"mean 到位步数  : {avg_hit_step:.1f} 步 @20ms", flush=True)
+        print(f"成功率{'达成 ✅' if succ_rate >= 0.9 else '未达成 ❌'}", flush=True)
 
-        # 可视化检验核心 UX：跑完保持窗口可交互，自由拖视角检查；关窗即退出
-        print("\n[INFO] 评估完成——场景保持可交互，可自由拖动/缩放视角检查；关闭窗口退出")
-        while simulation_app.is_running():
-            simulation_app.update()
+        # --- 失败模式诊断（8-25：71.1% 平台化——判「不可达目标子集」还是「姿态整形缺失」）---
+        fails = [r for r in records if not r["success"]]
+        if fails:
+            fp = np.array([r["pos_err"] for r in fails])
+            fo = np.array([r["orient_err"] for r in fails])
+            pos_bad = fp >= _POS_TOL
+            orient_bad = fo >= _ORIENT_TOL
+            print(f"\n---- 失败细分（{len(fails)} 个）----", flush=True)
+            print(f"失败组 mean pos_err   : {fp.mean()*100:.2f} cm", flush=True)
+            print(f"失败组 mean orient_err: {np.degrees(fo.mean()):.2f} °", flush=True)
+            print(f"双超(位+姿): {(pos_bad & orient_bad).sum()}"
+                  f" | 仅位置超: {(pos_bad & ~orient_bad).sum()}"
+                  f" | 仅姿态超: {(~pos_bad & orient_bad).sum()}", flush=True)
+            goals = np.array([r["goal"] for r in records])
+            ok_arr = np.array([r["success"] for r in records])
+            dist = np.linalg.norm(goals, axis=1)
+            print(f"目标距基座均值: 成功组 {dist[ok_arr].mean()*100:.1f} cm"
+                  f" vs 失败组 {dist[~ok_arr].mean()*100:.1f} cm", flush=True)
+            # 各轴三分箱失败率：失败聚在远端角落 → 几何不可达实锤；均匀分布 → 策略/奖励问题
+            _BOX = {"x": (0.10, 0.43), "y": (0.05, 0.45), "z": (0.05, 0.35)}
+            for ai, ax in enumerate("xyz"):
+                lo, hi = _BOX[ax]
+                edges = np.linspace(lo, hi, 4)
+                idx = np.clip(np.searchsorted(edges[1:-1], goals[:, ai]), 0, 2)
+                cells = [f"[{edges[b]:.2f},{edges[b+1]:.2f}):"
+                         f"{(1 - ok_arr[idx == b].mean())*100 if (idx == b).any() else float('nan'):.0f}%"
+                         f"(n={(idx == b).sum()})" for b in range(3)]
+                print(f"  目标{ax}分箱失败率: {'  '.join(cells)}", flush=True)
+
+        # 可视化检验核心 UX：仅 GUI 模式下跑完保持窗口可交互；headless 无窗口，
+        # is_running() 永远 True 会无限空转（曾误判为卡死），故 headless 直接跳过。
+        # GUI 下点 X → is_running() 翻 False → 循环退出 → __main__ os._exit 硬退
+        if not args_cli.headless:
+            print("\n[INFO] 评估完成——场景保持可交互，可自由拖动/缩放视角检查；点窗口 X 关闭", flush=True)
+            while simulation_app.is_running():
+                simulation_app.update()
 
     run_eval()
     return simulation_app
@@ -192,4 +238,7 @@ def main():
 
 if __name__ == "__main__":
     simulation_app = main()
-    simulation_app.close()  # 不显式关闭则 Kit 窗口跑完挂住不退出（对齐 train.py）
+    # 本机实证 close() 优雅关闭会挂死（8-25：headless exit=124 被 timeout 杀；GUI 点 X 后
+    # 同样卡死在关窗流程 → 窗体冻结、进程僵住，只能命令行杀）。结果在此之前已 flush 落盘，
+    # 故直接 os._exit 硬退——进程一死窗口随之消失，点 X 即刻生效。
+    os._exit(0)

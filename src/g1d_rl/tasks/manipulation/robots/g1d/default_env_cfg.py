@@ -49,7 +49,7 @@ _TARGET_X = (0.10, 0.43)
 _TARGET_Y = (0.05, 0.45)  # 左臂 Y 正区
 _TARGET_Z = (0.05, 0.35)
 _TARGET_THETA = (-1.5708, 1.5708)  # ±90° 指向
-_TARGET_ROLL = (-1.5708, 1.5708)   # ±90° 开合
+_TARGET_ROLL  = (-1.5708, 1.5708)  # ±90° 开合
 
 _EE_FRAME = "left_wrist_yaw_link"
 _CMD = "target_pose"
@@ -64,14 +64,8 @@ class G1DArmSceneCfg(InteractiveSceneCfg):
         prim_path="/World/ground",
         spawn=sim_utils.GroundPlaneCfg(),
     )
-    # 目标位置可视标记（仅渲染对照，非受控物体，无物理）
-    target_marker = AssetBaseCfg(
-        prim_path="{ENV_REGEX_NS}/Target",
-        spawn=sim_utils.SphereCfg(
-            radius=0.03,
-            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(1.0, 0.0, 0.0)),
-        ),
-    )
+    # 目标位置可视标记：由 TargetPoseCommand.debug_vis 的 VisualizationMarkers 红球提供
+    # （8-25 修复：原静态占位球钉死在 env 原点、永不移动，曾误导 GUI 判读）
     dome_light = AssetBaseCfg(
         prim_path="/World/Light",
         spawn=sim_utils.DomeLightCfg(intensity=1000.0, color=(0.75, 0.75, 0.75)),
@@ -88,6 +82,7 @@ class CommandsCfg:
                                    theta=_TARGET_THETA, roll=_TARGET_ROLL),
         resampling_time_range=(8.0, 8.0),  # = episode 时长 → 每 episode 采样一次
         num_commands=7,                     # [pos(3), quat(4)]
+        debug_vis=True,                     # 目标红球（修复：随命令同步，GUI/回放可见）
     )
 
 
@@ -120,7 +115,7 @@ class ObservationsCfg:
             func=mdp.ee_quat,
             params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME},
         )
-        goal_pos = ObsTerm(func=mdp.goal_pos, params={"command_name": _CMD, "scale": _POS_OBS_SCALE})
+        goal_pos  = ObsTerm(func=mdp.goal_pos,  params={"command_name": _CMD, "scale": _POS_OBS_SCALE})
         goal_quat = ObsTerm(func=mdp.goal_quat, params={"command_name": _CMD})
 
     @configclass
@@ -145,8 +140,8 @@ class RewardsCfg:
         params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "command_name": _CMD},
     )
     # -- 平滑 / 约束
-    action_l2 = RewTerm(func=mdp.action_l2, weight=-0.01)
-    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.6)
+    action_l2    = RewTerm(func=mdp.action_l2, weight=-0.01)
+    action_rate  = RewTerm(func=mdp.action_rate_l2, weight=-0.6)
     path_penalty = RewTerm(
         func=mdp.path_penalty, weight=-0.01,
         params={"asset_cfg": SceneEntityCfg("robot"), "frame": _EE_FRAME, "command_name": _CMD,
@@ -200,12 +195,12 @@ class G1DArmReachCfg(ManagerBasedRLEnvCfg):
     decimation = 4                 # sim.dt·decimation = 控制周期 0.02s (50Hz)
     episode_length_s = 8.0         # 固定 episode 时长
 
-    commands: CommandsCfg = CommandsCfg()
-    actions: ActionsCfg = ActionsCfg()
+    commands:     CommandsCfg     = CommandsCfg()
+    actions:      ActionsCfg      = ActionsCfg()
     observations: ObservationsCfg = ObservationsCfg()
-    rewards: RewardsCfg = RewardsCfg()
+    rewards:      RewardsCfg      = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
-    events: EventCfg = EventCfg()
+    events:       EventCfg        = EventCfg()
 
     def __post_init__(self):
         super().__post_init__()
@@ -213,8 +208,8 @@ class G1DArmReachCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 0.005
         self.sim.render_interval = self.decimation
         self.sim.physx.gpu_max_rigid_patch_count = 10 * 2**15
-        # 目标可视标记随命令同步位置（按需在 reset 后写入，zero-resource 预留）
-        # 命令采样在 CommandManager 内进行，scene 层的 target_marker 为静态占位
+        # 目标可视球由 TargetPoseCommand.debug_vis 驱动（commands.py _debug_vis_callback
+        # 每帧把红球摆到采样目标 world 位姿；原静态占位球 8-25 已移除）
 
 
 @configclass

@@ -2,7 +2,7 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：G1DArm-Reach 实现已填充、Isaac Lab 环境**已装毕**（env_isaaclab + IsaacSim 5.1 + IsaacLab 0.54 + rsl_rl）、单臂 USD **已生成并修复关节帧+驱动+双臂重合三大坑**（根因=根 link resetXformStack 忽略 env 偏移；fixed-base 对齐官方 root_joint 结构；FK PASS 0.034m、2env 分离零漂移、30iter 冒烟全绿、GUI 复验通过）、编译验证/训练入口**已打通**、GUI 可视化链路**已验证**（含 gui_guard.sh 看门狗）、**v2 资产权威源已入库**（整机 `g1_d.urdf`，见 g1d/README.md）。**🚀 阻塞全解除，主线=完整训练**（`train.sh --task G1DArm-Reach --num_envs 512 --max_iterations 50000` → eval 验收 ≥90%，详见 [PROGRESS.md](PROGRESS.md) 最新快照）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
+> **当前状态**：**完整训练已完成**（50000 iter，reward 12.91，ckpt=model_49999 已存 `models/`）；正确 ckpt 验收 **71.1%**（<90% 未达标，且 iter9900 即平台 ~70%）；失败模式诊断=失败全「双超」整目标放弃 + x 向失败率 18→41% 单调升 → **可达边界嫌疑＞奖励整形**，训练方向三选一待定（缩目标盒 / IK 可达半径 / 姿态整形续训）。GUI 目标红球已接 debug_vis 实时同步（原静态占位球误导已除）；eval 脚本 close() 挂死已用 os._exit(0) 根治（点 X 即关、headless 自退）。详见 [PROGRESS.md](PROGRESS.md) 最新快照。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
 
 ## 文档索引
 
@@ -117,6 +117,12 @@ bash scripts/train.sh --task XXX   # = python scripts/rsl_rl/train.py --headless
 
 # 回放/推理
 bash scripts/play.sh --task XXX
+
+# 无窗口出视频（离屏录制；--video 自动 enable_cameras，吃显存勿与训练并行）
+bash scripts/play.sh --headless --task XXX --num_episodes 20 --video   # → logs/rsl_rl/<task>/*/videos/*.mp4
+
+# 验收评估——**勿与训练并发**：双 Kit 抢内存会卡死（本机 15.6G RAM + swap 紧张），等训练完成单跑
+bash scripts/play.sh --headless --num_episodes 200
 
 # 带窗口回放可视化（GUI）——**必须**套内存看门狗（本机 15.6G RAM，Kit GUI 曾抖死整机）
 bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs 2 --num_episodes 4
