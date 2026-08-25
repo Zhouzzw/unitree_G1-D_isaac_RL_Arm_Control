@@ -6,6 +6,7 @@ __pycache__/
 # RL 环境与产出
 models/*.pt
 models/*.onnx
+models/*.json
 logs/
 wandb/
 LLM_obs/
