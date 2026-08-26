@@ -1,0 +1,15 @@
+# G1-D手臂动作 — 单个目标移动到位
+#
+# 发送一个 Goal，action server 自动:
+#   1. 控制机械臂以规划好的轨迹运动到 target_pose
+#   2. 超时或取消时安全停止
+
+
+# ---- Goal ----
+geometry_msgs/PoseStamped target_pose #目标位置
+---
+# ---- Result ----
+uint8 result_code  # 0=到位 1=规划超时 2=取消
+---
+# ---- Feedback ----
+float64 placeholder

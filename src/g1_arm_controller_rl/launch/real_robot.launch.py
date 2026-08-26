@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+# ============================================================
+# real_robot.launch.py - NX 真机控制启动文件（Isaac RL 部署链）
+#
+# 启动: RSP + robot_interface_node + arm_move_action_server + rl_policy_node(py)
+#
+# 架构（RL 端到端，OMPL 规划已移除）:
+#   全部节点在 NX 本地运行，开发机仅作为 SSH 终端 / 目标下发端。
+#   - rl_policy_node.py（python，onnxruntime 推理）订阅 /target_pose，
+#     输出 Δq 2 点流式轨迹给 robot_interface_node（话题 /planned_joint_trajectory_L）
+#   - robot_interface_node 通过 Unitree SDK 下发真机（50Hz，执行中替换 + 软停）
+#   - arm_move_action_server 保留 Action 接口（上层兼容），内部转发 RL 链
+#
+# 用法:
+#   # 左臂真机控制（real 模式，需 -DG1_REAL_ROBOT=ON 编译）
+#   ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=real
+#
+#   # 本机 sim 冒烟（无真机 SDK 时唯一可跑模式，Gz 无消费者仅看日志/话题）
+#   ros2 launch g1_arm_controller_rl real_robot.launch.py
+#
+#   # 调整控制频率
+#   ros2 launch g1_arm_controller_rl real_robot.launch.py control_rate:=100.0
+# ============================================================
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess
+from launch.substitutions import LaunchConfiguration, PythonExpression
+from launch_ros.actions import Node
+from ament_index_python.packages import get_package_share_directory
+import os
+
+
+def _resolve_default_model_path() -> str:
+    """探测开发机/NX 工作区的 Isaac RL 策略模型，避免硬编码单机路径。
+
+    部署链在两台机器上跑：开发机（Humble）路径与 NX（Foxy，真机）工作区
+    （嵌套在 qs_arm_vision 下）不同。取存在的那份；两机都没有则退回 NX
+    路径（真机部署主场景），由命令行 model_path:= 覆盖。
+    """
+    candidates = [
+        # 开发机
+        '/home/qskj-2/G1D_Arm_isaac_RL_ws/models/g1d_arm_reach_policy.onnx',
+        # NX 真机（远程工作区）
+        '/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/models/g1d_arm_reach_policy.onnx',
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return candidates[-1]
+
+
+def generate_launch_description():
+
+    pkg_controller = get_package_share_directory('g1_arm_controller_rl')
+    urdf_path = os.path.join(pkg_controller, 'urdf', 'g1_d.urdf')
+
+    with open(urdf_path, 'r') as f:
+        robot_description = f.read()
+
+    # ── 参数 ──
+    arm_side               = LaunchConfiguration('arm_side',                default='left')
+    robot_mode             = LaunchConfiguration('robot_mode',              default='real')
+    control_rate           = LaunchConfiguration('control_rate',            default='50.0')
+    vel_limit              = LaunchConfiguration('velocity_limit_rad_s',    default='1.2')
+    action_smooth          = LaunchConfiguration('action_smooth',           default='0.0')
+    ws_pad                 = LaunchConfiguration('ws_pad_m',                default='0.0')
+    velocity_scale_enable  = LaunchConfiguration('velocity_scale_enable',   default='false')
+    exec_buffer            = LaunchConfiguration('exec_buffer_s',           default='0.5')
+    planning_timeout       = LaunchConfiguration('planning_timeout',        default='10.0')
+    model_path             = LaunchConfiguration('model_path',
+                               default=_resolve_default_model_path())
+
+    declare_arm_side = DeclareLaunchArgument(
+        'arm_side', default_value='left',
+        description='Arm side: left | right')
+
+    declare_control_rate = DeclareLaunchArgument(
+        'control_rate', default_value='50.0',
+        description='Control loop frequency (Hz)')
+
+    declare_vel_limit = DeclareLaunchArgument(
+        'velocity_limit_rad_s', default_value='1.2',
+        description='Max joint velocity (rad/s)。默认 1.2（用户逐档调低：7.5→4→2→1.2）；'
+                    '训练等效 7.5，可调高调低')
+
+    declare_action_smooth = DeclareLaunchArgument(
+        'action_smooth', default_value='0.0',
+        description='部署侧动作低通滤波 EMA 系数 α（0=关闭默认，1=全平滑）。'
+                    '08-13 真机实测：滤波只平滑小颤振、治不了到位发散（积分器 windup），'
+                    '且给环路加相位滞后。主修复是 target_freeze_enable。如需二次平滑再开'
+                    '（0.7~0.9）')
+
+    declare_robot_mode = DeclareLaunchArgument(
+        'robot_mode', default_value='real',
+        description='运行模式: real（NX 真机，需 -DG1_REAL_ROBOT=ON 编译）/ '
+                    'sim（本机冒烟，发 Gz 无消费者仅看链路）')
+
+    declare_velocity_scale = DeclareLaunchArgument(
+        'velocity_scale_enable', default_value='false',
+        description='低速测试: 超速轨迹等比缩放而非拒绝（true 时生效）')
+
+    declare_exec_buffer = DeclareLaunchArgument(
+        'exec_buffer_s', default_value='0.5',
+        description='Action 到位缓冲时间(s)')
+
+    declare_planning_timeout = DeclareLaunchArgument(
+        'planning_timeout', default_value='10.0',
+        description='规划超时（RL 部署保留参数，兼容旧 launch 调用）')
+
+    declare_model_path = DeclareLaunchArgument(
+        'model_path', default_value=_resolve_default_model_path(),
+        description='RL 策略 ONNX 模型路径（自动探测开发机/NX，可命令行覆盖）')
+
+    # ── 1. robot_state_publisher（TF 广播，RViz/调试需要）──
+    robot_state_pub = Node(
+        package='robot_state_publisher',
+        executable='robot_state_publisher',
+        name='robot_state_publisher',
+        parameters=[{
+            'robot_description': robot_description,
+        }],
+    )
+
+    # ── 2. robot_interface_node（real 模式，Unitree SDK 下发真机）──
+    # sigterm_timeout='10': 软停（缓降到 hang + 失能）约 3.5s，留余量防止
+    #   launch 默认 5s 超时升级 SIGTERM 打断软停导致手臂坠落。
+    robot_interface = Node(
+        package='g1_arm_controller_rl',
+        executable='robot_interface_node',
+        name='robot_interface_node',
+        output='screen',
+        sigterm_timeout='10',
+        parameters=[{
+            'robot_mode': robot_mode,
+            'arm_side': arm_side,
+            'control_rate': control_rate,
+            'velocity_limit_rad_s': vel_limit,
+            'velocity_scale_enable': velocity_scale_enable,
+            'dds_network_if': 'eth0',
+            'publish_idle_state': True,
+            'joint_limits_file': os.path.join(
+                pkg_controller, 'config', 'joint_limits.yaml'),
+        }],
+    )
+
+    # ── 3. arm_move_action_server（Action 编排层）──
+    action_server = Node(
+        package='g1_arm_controller_rl',
+        executable='arm_move_action_server',
+        name='arm_move_action_server',
+        output='screen',
+        parameters=[{
+            'planning_timeout': planning_timeout,
+            'exec_buffer_s': exec_buffer,
+        }],
+    )
+
+    # ── 4. rl_policy_node.py（python，onnxruntime 推理，本项目 Isaac 语义）──
+    # 订阅 /target_pose + /joint_states + TF(torso<-ee) → ONNX 推理 →
+    # 发布 /planned_joint_trajectory_L（2 点流式，喂 robot_interface_node）
+    # velocity_limit_rad_s: 命令限速在 rl_policy 侧（每帧 ≤ limit·dt）。
+    # 老 C++ 版 rl_policy_node（MuJoCo 语义）不复用，故此处 python3 直启。
+    rl_policy = ExecuteProcess(
+        cmd=['python3',
+             os.path.join(pkg_controller, 'scripts', 'rl_policy_node.py'),
+             '--ros-args',
+             '-p', ['model_path:=', model_path],
+             '-p', ['control_rate:=', control_rate],
+             '-p', ['velocity_limit_rad_s:=', vel_limit],
+             '-p', ['action_smooth:=', action_smooth],
+             '-p', ['ws_pad_m:=', ws_pad],
+        ],
+        output='screen',
+    )
+
+    return LaunchDescription([
+        declare_arm_side,
+        declare_control_rate,
+        declare_vel_limit,
+        declare_action_smooth,
+        declare_velocity_scale,
+        declare_exec_buffer,
+        declare_planning_timeout,
+        declare_model_path,
+        declare_robot_mode,
+
+        robot_state_pub,
+        robot_interface,
+        action_server,
+        rl_policy,
+    ])

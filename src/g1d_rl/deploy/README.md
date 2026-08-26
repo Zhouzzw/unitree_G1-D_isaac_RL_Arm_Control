@@ -7,20 +7,23 @@
 ## 链路总览
 
 ```
-训练机(本机)                                机器人侧(NX, ROS2)
+训练机(本机)                                机器人侧(NX, ROS2 Foxy)
 ─────────────────────────────              ─────────────────────────────────
-model_49999.pt                             rl_policy_node.py ──┐
-   │ policy_export.py                        ↑↑ /joint_states   │ /planned_joint_trajectory
-   ▼                                         └─ TF torso<-ee    ▼
+model_49999.pt                             rl_policy_node.py ────┐
+   │ policy_export.py                        ↑↑ /joint_states    │ /planned_joint_trajectory_L
+   ▼                                         └─ TF torso<-ee     ▼ (2点流式)
 models/g1d_arm_reach_policy.onnx           target_publisher.py  robot_interface_node
-+ *_deploy_cfg.json                        （台架联调发目标）    （既有 C++ 包，驱动真机）
-+ src/g1d_rl/deploy/deploy_contract.py ──────拷贝到机器人侧──→
++ *_deploy_cfg.json                        （台架联调发目标）    (g1_arm_controller_rl 包)
++ src/g1d_rl/deploy/deploy_contract.py ──拷贝到机器人侧(scripts/)──→
 ```
 
-上游/下游不变：真机侧 `g1_arm_controller` 包（老项目已部署 NX）的
-`robot_interface_node`（订阅 `/planned_joint_trajectory` 驱动硬件）、
-`arm_move_action_server`（收上层 Goal 转发 `/target_pose`）原样复用，
-新策略节点只守住同一话题契约（见 deploy_contract.py TOPIC_*）。
+执行层 = **本项目 `src/g1_arm_controller_rl/` 包**（2026-08-25 从老 MuJoCo 项目
+G1D_Arm_RL_ws/src/g1_arm_controller 复制适配：订阅话题改分臂 `_L`、rl_policy 改用
+本项目 python 版）。包内自带老项目真机验证过的流式语义——**执行中替换（不拒收，
+`current_traj_index_=replacing?1:0` 跳过 p0 直发 p1）+ 2 点流式轨迹豁免速度检查**
+——RL 50Hz 每拍 2 点轨迹全部 Accepted（本机 sim 冒烟实测 7154 条零拒绝），
+另有软停全链路（hang 标定→缓降→weight 失能，SIGINT 接管防坠臂）。
+**NX 现役 g1_arm_controller(g1_d) 双臂栈不动、不依赖**（跑 RL 时只起新包）。
 
 ## 文件清单
 
@@ -53,24 +56,32 @@ python src/g1d_rl/deploy/test_obs_replication.py --headless --steps 300
 ### 机器人侧：上机
 
 ```bash
-# 1. 拷三个文件到 NX 同一目录（无 ROS 包依赖，直接跑）
+# 1. 拷新包 + onnx 到 NX 远程工作区（工作区嵌套在 qs_arm_vision 下）
+scp -r src/g1_arm_controller_rl \
+    g1-robot:~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/
 scp models/g1d_arm_reach_policy.onnx \
-    src/g1d_rl/deploy/{deploy_contract.py,rl_policy_node.py,target_publisher.py} \
-    g1-robot:~/rl_deploy/
-# NX 需: pip3 install onnxruntime numpy（ROS2 humble 自带 rclpy/tf2）
+    g1-robot:~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/models/
 
-# 2. 起 robot_state_publisher + robot_interface_node（既有 launch，略）
+# 2. NX 上编译（real 模式需 unitree_sdk2，NX 已有；Foxy 环境）
+cd ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws
+colcon build --base-paths src/g1_arm_controller_rl --cmake-args -DG1_REAL_ROBOT=ON
+source install/setup.bash
 
-# 3. 起策略节点
-python3 rl_policy_node.py --ros-args -p model_path:=~/rl_deploy/g1d_arm_reach_policy.onnx
+# 3. 一键起整链（RSP + robot_interface + action_server + rl_policy[py]）
+#    先 sim 冒烟验证链路（无真机动作），再 real
+ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=sim
+ros2 launch g1_arm_controller_rl real_robot.launch.py   # 默认 real 真机
 
-# 4. 另开终端发目标（台架联调；正式链路由 arm_move_action_server 发）
-python3 target_publisher.py --pos 0.30 0.25 0.20 --theta 0.0 --roll 1.5708 --once
-# 或连续随机: python3 target_publisher.py --random --interval 12.0
+# 4. 另开终端发目标（台架联调）
+python3 install/g1_arm_controller_rl/share/g1_arm_controller_rl/scripts/target_publisher.py \
+    --pos 0.30 0.25 0.20 --theta 0.0 --roll 1.5708 --once
+# 或连续随机: ... --random --interval 12.0
 ```
 
-参数（rl_policy_node）：`control_rate`(50.0) / `velocity_limit_rad_s`(4.0，
-命令限速安全层) / `action_smooth`(0=关，EMA 平滑) / `ws_pad_m`(0，采样盒放宽量)。
+参数（rl_policy_node）：`control_rate`(50.0) / `velocity_limit_rad_s`(1.2，
+命令限速安全层=老项目真机调参值) / `action_smooth`(0=关，EMA 平滑) /
+`ws_pad_m`(0，采样盒放宽量)。launch 参数另见
+`src/g1_arm_controller_rl/launch/real_robot.launch.py` 头注释。
 
 ## 与老 MuJoCo 部署节点的语义差异（勿按老代码改回！）
 

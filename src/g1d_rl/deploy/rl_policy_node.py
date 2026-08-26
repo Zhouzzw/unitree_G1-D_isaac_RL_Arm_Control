@@ -8,7 +8,7 @@
         → 组 28 维 obs（deploy_contract.compose_obs）
         → ONNX 推理（确定性 mean）→ 7 维动作
         → q_cmd = clip(q_实测 + clamp(DQ_MAX·act, ±v_lim·dt), 限位)
-        → 发布 /planned_joint_trajectory（2 点，喂既有 robot_interface_node）
+        → 发布 /planned_joint_trajectory_L（2 点，喂现役 g1_arm_controller 分臂话题）
 
 与老 MuJoCo 部署节点的语义差异（勿按老代码改回！）：
     1. ee = left_wrist_yaw_link 本体原点（无 site EE_OFFSET [0.0415,0.003,0] 补偿）
@@ -23,7 +23,7 @@
 用法（机器人侧 NX，ROS2 环境）:
     ros2 run 需要 python 包；台架直接跑亦可:
     python3 rl_policy_node.py --ros-args -p model_path:=/path/to/policy.onnx \
-        -p velocity_limit_rad_s:=4.0
+        -p velocity_limit_rad_s:=1.2
 依赖: rclpy, tf2_ros, numpy, onnxruntime（无 torch/SB3 依赖）
 """
 import os
@@ -45,7 +45,7 @@ class Rl_Policy_Node:
     """RL 策略执行节点（组合 rclpy.Node，50Hz 控制循环）。"""
 
     def __init__(self, node, model_path, control_rate=50.0,
-                 velocity_limit_rad_s=4.0, action_smooth=0.0, ws_pad_m=0.0):
+                 velocity_limit_rad_s=1.2, action_smooth=0.0, ws_pad_m=0.0):
         self._node = node
         self._dq_max = dc.DQ_MAX
         self._v_lim = velocity_limit_rad_s   # 命令限速 rad/s（安全层，0=不限）
@@ -89,7 +89,7 @@ class Rl_Policy_Node:
         self._tgt_sub = self._node.create_subscription(
             PoseStamped, dc.TOPIC_TARGET_POSE, self._on_target_pose, qos)
         self._traj_pub = self._node.create_publisher(
-            JointTrajectory, dc.TOPIC_TRAJECTORY, qos)
+            JointTrajectory, dc.TOPIC_TRAJECTORY_LEFT, qos)
 
         # TF：robot_state_publisher 广播 torso<-wrist（Foxy 兼容 spin_thread=False，
         # 老项目坑：True 会自建 executor 与 main 冲突）
@@ -230,7 +230,7 @@ def main():
     # ROS 参数优先（ros2 run -p model_path:=...），--model 兜底
     node.declare_parameter("model_path", args.model or "")
     node.declare_parameter("control_rate", 50.0)
-    node.declare_parameter("velocity_limit_rad_s", 4.0)
+    node.declare_parameter("velocity_limit_rad_s", 1.2)
     node.declare_parameter("action_smooth", 0.0)
     node.declare_parameter("ws_pad_m", 0.0)
     model_path = node.get_parameter("model_path").value

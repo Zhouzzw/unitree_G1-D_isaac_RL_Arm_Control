@@ -49,3 +49,8 @@ rl_env/
 
 # 训练/验证运行输出
 outputs/
+
+# colcon 构建产物（src/g1_arm_controller_rl 本机验证）
+build/
+install/
+log/

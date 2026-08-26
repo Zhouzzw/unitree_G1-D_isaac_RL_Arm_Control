@@ -62,7 +62,11 @@ TARGET_ROLL = (-1.5708, 1.5708)    # 开合角 绕宏观 X
 # === ROS2 话题契约（与真机侧 g1_arm_controller 包既有链路对齐，勿改）===
 TOPIC_JOINT_STATES = "/joint_states"
 TOPIC_TARGET_POSE = "/target_pose"          # PoseStamped, frame_id 必须为 torso_link
-TOPIC_TRAJECTORY = "/planned_joint_trajectory"  # JointTrajectory 2 点,喂 robot_interface_node
+# 现役 g1_arm_controller(g1_d 分支) 分臂话题：_L=左臂 7 关节（2026-08-25 NX 侦察确认；
+# 单臂部署只用 _L，双臂隔离暂不接）。接口硬约束：执行中拒收 + 点间速度 ≤0.5 rad/s。
+TOPIC_TRAJECTORY_LEFT = "/planned_joint_trajectory_L"
+# 老合并话题（g1_arm_controller_rl 旧栈），现役 NX 无消费者，降级保留防误用
+TOPIC_TRAJECTORY = "/planned_joint_trajectory"
 
 
 # === 四元数工具（numpy 版，语义=训练侧 mdp/observations.py）===

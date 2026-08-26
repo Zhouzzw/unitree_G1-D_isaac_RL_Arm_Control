@@ -1,0 +1,4 @@
+
+# colcon 构建产物（src/g1_arm_controller_rl 本机验证）
+build/
+install/

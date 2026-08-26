@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>g1_arm_controller_rl</name>
+  <version>0.1.0</version>
+  <description>
+    G1-D 机械臂执行接口包（Isaac RL 部署链，复制自老 MuJoCo 项目适配）。
+    包含：执行接口（robot_interface_node，50Hz 流式下发）+ ArmMove Action 接口
+    + python RL 策略节点（rl_policy_node.py，onnxruntime 推理）。
+    OMPL 规划已移除，由 RL 策略端到端控制替代。
+  </description>
+
+  <maintainer email="dev@example.com">G1-D Team</maintainer>
+  <license>Apache-2.0</license>
+
+  <!-- ── 编译依赖 ── -->
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <!-- ROS2 核心依赖 -->
+  <depend>ament_index_cpp</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_action</depend>
+  <depend>geometry_msgs</depend>
+  <depend>trajectory_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>yaml-cpp</depend>
+
+  <!-- launch 用 robot_state_publisher 广播 TF（torso<-ee，rl_policy 依赖） -->
+  <exec_depend>robot_state_publisher</exec_depend>
+
+  <!-- ── Action 接口生成 ── -->
+  <buildtool_depend>rosidl_default_generators</buildtool_depend>
+  <exec_depend>rosidl_default_runtime</exec_depend>
+  <depend>action_msgs</depend>
+  <member_of_group>rosidl_interface_packages</member_of_group>
+
+  <!-- 导出 -->
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
