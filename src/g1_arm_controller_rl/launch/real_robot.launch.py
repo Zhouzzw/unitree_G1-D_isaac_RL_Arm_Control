@@ -61,7 +61,7 @@ def generate_launch_description():
     arm_side               = LaunchConfiguration('arm_side',                default='left')
     robot_mode             = LaunchConfiguration('robot_mode',              default='real')
     control_rate           = LaunchConfiguration('control_rate',            default='50.0')
-    vel_limit              = LaunchConfiguration('velocity_limit_rad_s',    default='1.2')
+    vel_limit              = LaunchConfiguration('velocity_limit_rad_s',    default='3.0')
     action_smooth          = LaunchConfiguration('action_smooth',           default='0.0')
     ws_pad                 = LaunchConfiguration('ws_pad_m',                default='0.0')
     velocity_scale_enable  = LaunchConfiguration('velocity_scale_enable',   default='false')
@@ -79,9 +79,11 @@ def generate_launch_description():
         description='Control loop frequency (Hz)')
 
     declare_vel_limit = DeclareLaunchArgument(
-        'velocity_limit_rad_s', default_value='1.2',
-        description='Max joint velocity (rad/s)。默认 1.2（用户逐档调低：7.5→4→2→1.2）；'
-                    '训练等效 7.5，可调高调低')
+        'velocity_limit_rad_s', default_value='3.0',
+        description='Max joint velocity (rad/s)。⚠️ 锚定实测增量语义下 v_lim·dt = 伺服'
+                    '最大跟踪误差 = 力矩上限（kp×该值）：3.0→肩 12 N·m 才抬得起臂；'
+                    '老项目 1.2 是积分器语义+接口拒收层的调参值，不适用本链（0=关，'
+                    '=纯训练语义，每拍增量仍有 DQ_MAX·|act| 兜底）。2026-08-26 真机实证')
 
     declare_action_smooth = DeclareLaunchArgument(
         'action_smooth', default_value='0.0',
@@ -160,8 +162,12 @@ def generate_launch_description():
     # 发布 /planned_joint_trajectory_L（2 点流式，喂 robot_interface_node）
     # velocity_limit_rad_s: 命令限速在 rl_policy 侧（每帧 ≤ limit·dt）。
     # 老 C++ 版 rl_policy_node（MuJoCo 语义）不复用，故此处 python3 直启。
+    # ⚠️ 必须用系统 python 绝对路径：NX shell 里 conda (base) 自动激活时裸
+    # 'python3' 解析到 miniconda py3.13，Foxy rclpy 的 C 扩展是按系统
+    # py3.8 编的 → ModuleNotFoundError。两机 /usr/bin/python3 均带齐依赖
+    # （NX: ORT1.16.3 --user；开发机 Humble: ORT1.23.2）。
     rl_policy = ExecuteProcess(
-        cmd=['python3',
+        cmd=['/usr/bin/python3',
              os.path.join(pkg_controller, 'scripts', 'rl_policy_node.py'),
              '--ros-args',
              '-p', ['model_path:=', model_path],

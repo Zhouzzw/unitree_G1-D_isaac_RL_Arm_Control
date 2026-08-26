@@ -78,8 +78,11 @@ python3 install/g1_arm_controller_rl/share/g1_arm_controller_rl/scripts/target_p
 # 或连续随机: ... --random --interval 12.0
 ```
 
-参数（rl_policy_node）：`control_rate`(50.0) / `velocity_limit_rad_s`(1.2，
-命令限速安全层=老项目真机调参值) / `action_smooth`(0=关，EMA 平滑) /
+参数（rl_policy_node)：`control_rate`(50.0) / `velocity_limit_rad_s`(**3.0**，
+命令限速安全层。⚠️ 锚定实测增量语义下 v_lim·dt = 伺服最大跟踪误差 →
+kp×该值 = 可用力矩：曾用老项目调参值 1.2 → 肩仅 4.8 N·m < 重力矩 8~13 N·m，
+真机臂抬不起来；3.0→12 N·m 实测够用，2026-08-26 真机实证。0=纯训练语义，
+每拍增量仍有 DQ_MAX·|act| 兜底) / `action_smooth`(0=关，EMA 平滑) /
 `ws_pad_m`(0，采样盒放宽量)。launch 参数另见
 `src/g1_arm_controller_rl/launch/real_robot.launch.py` 头注释。
 
@@ -91,3 +94,4 @@ python3 install/g1_arm_controller_rl/share/g1_arm_controller_rl/scripts/target_p
 | ee_pos | 双偏移 (ee-torso)-torso 复刻训练 bug | **单偏移 ee−root**（TF lookup 直接给） | 新训练无双偏移 bug |
 | 动作积分 | q_target 跨步累积+到位冻结+迟滞 | **每拍 clip(q_实测+dq_max·act)**，无积分器状态 | 训练 JointDeltaPositionAction 锚定当前实测位 |
 | 推理 | SB3 PPO.load(py 原型)/onnxruntime(C++) | 统一 onnxruntime（py 节点直接消费 ONNX 产物） | 部署物即验证物 |
+| 命令限速语义 | 老积分器下限速只影响指令平滑度，**不影响力矩**（误差可无限攒大） | **锚定实测后 v_lim·dt=伺服最大误差=kp×该值=力矩上限**，1.2 会饿死力矩抬不起臂，默认 3.0 | 两代动作语义不可共用同一组「真机调参值」 |
