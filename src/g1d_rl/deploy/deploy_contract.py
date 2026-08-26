@@ -11,7 +11,8 @@
     - pos_obs_scale    tasks/manipulation/mdp/observations.py ee_pos_torso/goal_pos
     - 到位容差         default_env_cfg.py _REACH_POS_TOL/_REACH_ORIENT_TOL
     - 控制周期         default_env_cfg.py sim.dt(0.005) x decimation(4) = 0.02s
-    - 目标采样盒       default_env_cfg.py _TARGET_X/Y/Z/THETA/ROLL
+    - 目标球域         default_env_cfg.py _GOAL_CENTER/_GOAL_R/_GOAL_ELEV/_GOAL_AZ/THETA/ROLL
+                       （2026-08-26 起盒采样弃用改肩心球壳，ADR 0003）
 一致性由 test_obs_replication.py 对活环境逐项校验兜底。
 """
 import numpy as np
@@ -52,10 +53,12 @@ Q_HIGH = np.array([2.6704, 2.2515, 2.618, 2.0944, 1.97222, 1.61443, 1.61443])
 TORSO_FRAME = "torso_link"             # 根系（fix_base 锚定，训练 root 恒正立不动）
 EE_FRAME = "left_wrist_yaw_link"       # 末端 link 本体原点（训练 ee=body 原点，无 site 偏移！）
 
-# === 目标采样盒（相对 torso 系，m/rad）——工作空间过滤用同一只盒 ===
-TARGET_BOX_X = (0.10, 0.43)
-TARGET_BOX_Y = (0.05, 0.45)    # 左臂 Y 正区
-TARGET_BOX_Z = (0.05, 0.35)
+# === 目标球域（相对 torso 系，m/rad；ADR 0003 可达空间重塑）——工作空间过滤用同一只球 ===
+# pos = center + r·[cos(el)cos(az), cos(el)sin(az), sin(el)]，el 仰角(+上)/az 方位角(+x->+y 左)
+TARGET_SHELL_CENTER = (0.0039563, 0.10022, 0.24778)  # shoulder_pitch 关节 torso 系位置
+TARGET_SHELL_R = (0.11, 0.37)      # 厚壳半径 m（IK 校准定稿 2026-08-26，docs/workspace_calibration.md §5）
+TARGET_SHELL_ELEV = (-1.0472, 1.0472)   # 仰角 rad ≈ (-60°, +60°)
+TARGET_SHELL_AZ = (-0.52, 1.75)     # 方位角 rad ≈ (-30°, +100°)，左前半球
 TARGET_THETA = (-1.5708, 1.5708)   # 指向角 绕宏观 Z
 TARGET_ROLL = (-1.5708, 1.5708)    # 开合角 绕宏观 X
 
@@ -155,11 +158,36 @@ def clip_action_to_limits(q_cmd):
     return np.clip(q_cmd, Q_LOW, Q_HIGH)
 
 
-def in_target_box(pos, pad_m=0.0):
-    """目标位置是否在训练采样盒内（可加 pad 放宽）。工作空间过滤用。"""
-    x, y, z = float(pos[0]), float(pos[1]), float(pos[2])
+def sample_sphere_target(rng):
+    """按训练同款球域语义采一个目标位置（torso 系 (3,) m）。rng: np.random.Generator。
+
+    与训练 commands.py sphere 分支同式；姿态仍由调用方用 quat_from_rx_rz(TARGET_ROLL/THETA) 生成。
+    """
+    r = rng.uniform(*TARGET_SHELL_R)
+    el = rng.uniform(*TARGET_SHELL_ELEV)
+    az = rng.uniform(*TARGET_SHELL_AZ)
+    c = np.asarray(TARGET_SHELL_CENTER, dtype=np.float64)
+    return c + r * np.array([
+        np.cos(el) * np.cos(az),
+        np.cos(el) * np.sin(az),
+        np.sin(el),
+    ])
+
+
+def in_target_shell(pos, pad_m=0.0):
+    """目标位置是否在训练球域内（可加 pad 放宽）。工作空间过滤用。
+
+    判据：距肩心半径 + 仰角/方位角都落在采样区间内。
+    pad_m 语义 = 边界向外放 pad_m 米：半径直接加；角度余量按该点当前半径换算
+    （pad_ang = pad_m / r），避免米/弧度混用。
+    """
+    d = np.asarray(pos, dtype=np.float64) - np.asarray(TARGET_SHELL_CENTER, dtype=np.float64)
+    rr = float(np.linalg.norm(d))
+    el = float(np.arctan2(d[2], np.hypot(d[0], d[1])))
+    az = float(np.arctan2(d[1], d[0]))
+    pad_ang = pad_m / max(rr, 1e-6)
     return (
-        TARGET_BOX_X[0] - pad_m <= x <= TARGET_BOX_X[1] + pad_m
-        and TARGET_BOX_Y[0] - pad_m <= y <= TARGET_BOX_Y[1] + pad_m
-        and TARGET_BOX_Z[0] - pad_m <= z <= TARGET_BOX_Z[1] + pad_m
+        TARGET_SHELL_R[0] - pad_m <= rr <= TARGET_SHELL_R[1] + pad_m
+        and TARGET_SHELL_ELEV[0] - pad_ang <= el <= TARGET_SHELL_ELEV[1] + pad_ang
+        and TARGET_SHELL_AZ[0] - pad_ang <= az <= TARGET_SHELL_AZ[1] + pad_ang
     )

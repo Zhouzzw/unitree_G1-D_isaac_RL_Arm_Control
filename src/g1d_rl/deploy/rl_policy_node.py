@@ -50,7 +50,7 @@ class Rl_Policy_Node:
         self._dq_max = dc.DQ_MAX
         self._v_lim = velocity_limit_rad_s   # 命令限速 rad/s（安全层，0=不限）
         self._alpha = action_smooth          # 动作 EMA 系数（0=关）
-        self._ws_pad = ws_pad_m              # 工作空间盒放宽量 m
+        self._ws_pad = ws_pad_m              # 工作空间球域放宽量 m
 
         # onnxruntime 会话（单线程即可，28x512x256x128x7 MLP 推理 <<1ms）
         import onnxruntime as ort
@@ -131,9 +131,9 @@ class Rl_Policy_Node:
         p = msg.pose.position
         o = msg.pose.orientation
         pos = np.array([p.x, p.y, p.z])
-        if not dc.in_target_box(pos, pad_m=self._ws_pad):
+        if not dc.in_target_shell(pos, pad_m=self._ws_pad):
             self._node.get_logger().warn(
-                f"目标 ({p.x:.3f}, {p.y:.3f}, {p.z:.3f}) 超出训练采样盒，忽略")
+                f"目标 ({p.x:.3f}, {p.y:.3f}, {p.z:.3f}) 超出训练球域，忽略")
             return
         self._goal_pos = pos
         self._goal_quat = dc.quat_normalize_pos_w([o.w, o.x, o.y, o.z])

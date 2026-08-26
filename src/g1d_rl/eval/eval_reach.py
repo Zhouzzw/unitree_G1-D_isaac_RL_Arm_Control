@@ -213,16 +213,35 @@ def main():
             dist = np.linalg.norm(goals, axis=1)
             print(f"目标距基座均值: 成功组 {dist[ok_arr].mean()*100:.1f} cm"
                   f" vs 失败组 {dist[~ok_arr].mean()*100:.1f} cm", flush=True)
-            # 各轴三分箱失败率：失败聚在远端角落 → 几何不可达实锤；均匀分布 → 策略/奖励问题
-            _BOX = {"x": (0.10, 0.43), "y": (0.05, 0.45), "z": (0.05, 0.35)}
-            for ai, ax in enumerate("xyz"):
-                lo, hi = _BOX[ax]
+            # 目标分箱失败率：失败聚在远半径带 → 几何不可达实锤；均匀分布 → 策略/奖励问题。
+            # 区间从 env 实际 ranges 读（单一事实源，采样分布 box/sphere 改动自动跟随）
+            rng_cfg = env.unwrapped.command_manager.get_term("target_pose").cfg.ranges
+            if getattr(rng_cfg, "mode", "box") == "sphere":
+                cen = np.asarray(rng_cfg.center)
+                d = goals - cen
+                dims = (
+                    ("r(m)", np.linalg.norm(d, axis=1),
+                     (float(rng_cfg.r[0]), float(rng_cfg.r[1]))),
+                    ("el(°)", np.degrees(np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1]))),
+                     (float(np.degrees(rng_cfg.elevation[0])),
+                      float(np.degrees(rng_cfg.elevation[1])))),
+                    ("az(°)", np.degrees(np.arctan2(d[:, 1], d[:, 0])),
+                     (float(np.degrees(rng_cfg.azimuth[0])),
+                      float(np.degrees(rng_cfg.azimuth[1])))),
+                )
+            else:
+                dims = tuple(
+                    (f"{ax}(m)", goals[:, ai],
+                     (float(getattr(rng_cfg, ax)[0]), float(getattr(rng_cfg, ax)[1])))
+                    for ai, ax in enumerate("xyz")
+                )
+            for name, vals, (lo, hi) in dims:
                 edges = np.linspace(lo, hi, 4)
-                idx = np.clip(np.searchsorted(edges[1:-1], goals[:, ai]), 0, 2)
+                idx = np.clip(np.searchsorted(edges[1:-1], vals), 0, 2)
                 cells = [f"[{edges[b]:.2f},{edges[b+1]:.2f}):"
                          f"{(1 - ok_arr[idx == b].mean())*100 if (idx == b).any() else float('nan'):.0f}%"
                          f"(n={(idx == b).sum()})" for b in range(3)]
-                print(f"  目标{ax}分箱失败率: {'  '.join(cells)}", flush=True)
+                print(f"  目标{name}三分箱失败率: {'  '.join(cells)}", flush=True)
 
         # 可视化检验核心 UX：仅 GUI 模式下跑完保持窗口可交互；headless 无窗口，
         # is_running() 永远 True 会无限空转（曾误判为卡死），故 headless 直接跳过。

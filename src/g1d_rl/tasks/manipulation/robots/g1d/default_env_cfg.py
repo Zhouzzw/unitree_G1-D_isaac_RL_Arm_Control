@@ -45,9 +45,15 @@ _POS_OBS_SCALE = 0.5      # obs 位置量归一化常数
 _REACH_POS_TOL = 0.03     # 到位位置容差 (m)
 _REACH_ORIENT_TOL = 0.0873  # 到位姿态容差 (rad, ~5°)
 _NEAR_TOL = 0.05          # 接近阈值 (m)
-_TARGET_X = (0.10, 0.43)
-_TARGET_Y = (0.05, 0.45)  # 左臂 Y 正区
-_TARGET_Z = (0.05, 0.35)
+# -- 目标球域（可达空间重塑 ADR 0003；初值=用户给定，IK 校准 docs/workspace_calibration.md 后定稿）--
+_GOAL_CENTER = (0.0039563, 0.10022, 0.24778)  # shoulder_pitch 关节 torso 系位置（g1_left_arm.xml）
+# 厚壳半径 m —— IK 校准定稿（2026-08-26，docs/workspace_calibration.md）：r_max 0.37（P5，
+# 外圈 [0.37,0.43) 仅 35.4% 可达）/ r_min 0.11（<0.10 带仅 ~70% 可达）。臂展上界 0.4105。
+_GOAL_R = (0.11, 0.37)
+_GOAL_ELEV = (-1.0472, 1.0472)  # 仰角 rad ≈ (-60°, +60°)（08-26 拍板扩带；补扫 2744 点扩展带可达 96~100%）
+_GOAL_AZ = (-0.52, 1.75)    # 方位角 rad ≈ (-30°, +100°)，左前半球
+# 旧盒采样留档（2026-08-26 弃用：远角距肩 0.586m > 臂展 0.41m 物理不可达，失败统计失真）：
+# _TARGET_X = (0.10, 0.43); _TARGET_Y = (0.05, 0.45); _TARGET_Z = (0.05, 0.35)
 _TARGET_THETA = (-1.5708, 1.5708)  # ±90° 指向
 _TARGET_ROLL  = (-1.5708, 1.5708)  # ±90° 开合
 
@@ -78,8 +84,15 @@ class CommandsCfg:
 
     target_pose = mdp.TargetPoseCommandCfg(
         asset_name="robot",
-        ranges=mdp.ReachGoalRanges(x=_TARGET_X, y=_TARGET_Y, z=_TARGET_Z,
-                                   theta=_TARGET_THETA, roll=_TARGET_ROLL),
+        ranges=mdp.ReachGoalRanges(
+            mode="sphere",
+            center=_GOAL_CENTER,
+            r=_GOAL_R,
+            elevation=_GOAL_ELEV,
+            azimuth=_GOAL_AZ,
+            theta=_TARGET_THETA,
+            roll=_TARGET_ROLL,
+        ),
         resampling_time_range=(8.0, 8.0),  # = episode 时长 → 每 episode 采样一次
         num_commands=7,                     # [pos(3), quat(4)]
         debug_vis=True,                     # 目标红球（修复：随命令同步，GUI/回放可见）

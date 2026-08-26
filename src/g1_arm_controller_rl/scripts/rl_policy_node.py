@@ -53,7 +53,7 @@ class Rl_Policy_Node:
         # 1.2 时肩只有 200×0.024=4.8 N·m < 重力矩 8~13 N·m → 臂抬不起来（2026-08-26
         # 真机实证）。3.0→12 N·m 实测够用；0=纯训练语义（DQ_MAX·|act| 兜底）
         self._alpha = action_smooth          # 动作 EMA 系数（0=关）
-        self._ws_pad = ws_pad_m              # 工作空间盒放宽量 m
+        self._ws_pad = ws_pad_m              # 工作空间球域放宽量 m
 
         # onnxruntime 会话（单线程即可，28x512x256x128x7 MLP 推理 <<1ms）
         import onnxruntime as ort
@@ -134,9 +134,9 @@ class Rl_Policy_Node:
         p = msg.pose.position
         o = msg.pose.orientation
         pos = np.array([p.x, p.y, p.z])
-        if not dc.in_target_box(pos, pad_m=self._ws_pad):
+        if not dc.in_target_shell(pos, pad_m=self._ws_pad):
             self._node.get_logger().warn(
-                f"目标 ({p.x:.3f}, {p.y:.3f}, {p.z:.3f}) 超出训练采样盒，忽略")
+                f"目标 ({p.x:.3f}, {p.y:.3f}, {p.z:.3f}) 超出训练球域，忽略")
             return
         self._goal_pos = pos
         self._goal_quat = dc.quat_normalize_pos_w([o.w, o.x, o.y, o.z])

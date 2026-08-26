@@ -2,9 +2,9 @@
 """目标位姿发布器（台架联调 rl_policy_node 用，模拟上游 ArmMove action server）。
 
 发布 /target_pose（PoseStamped，torso 系），三种模式：
-    --random            周期性在训练采样盒内随机采样目标（缺省模式）
+    --random            周期性在训练球域内随机采样目标（缺省模式）
     --pos X Y Z         指定位置；姿态用 --quat w x y z 或 --theta/--roll 生成
-    --seq N             依次发采样盒 N 个角点+中心（确定性回归测试用）
+    --seq N             依次发球面边界探测序列 N 个点（确定性回归测试用）
 
 目标语义与训练采样一致：位置 torso 系均匀采样，姿态 Rx(roll)*Rz(theta) w>0。
 
@@ -25,25 +25,27 @@ import deploy_contract as dc
 
 
 def sample_random_target(rng):
-    """训练采样语义：位置 uniform 盒内 + 姿态 Rx(roll)*Rz(theta)（w>0）。"""
-    pos = np.array([
-        rng.uniform(*dc.TARGET_BOX_X),
-        rng.uniform(*dc.TARGET_BOX_Y),
-        rng.uniform(*dc.TARGET_BOX_Z),
-    ])
+    """训练采样语义：位置肩心球壳内 + 姿态 Rx(roll)*Rz(theta)（w>0）。"""
+    pos = dc.sample_sphere_target(rng)
     quat = dc.quat_from_rx_rz(rng.uniform(*dc.TARGET_ROLL), rng.uniform(*dc.TARGET_THETA))
     return pos, quat
 
 
-def corner_sequence():
-    """采样盒 8 角点 + 中心（确定性序列，复现特定失败区域方便排查）。"""
-    pts = [np.array([x, y, z])
-           for x in dc.TARGET_BOX_X
-           for y in dc.TARGET_BOX_Y
-           for z in dc.TARGET_BOX_Z]
-    lo = np.array([dc.TARGET_BOX_X[0], dc.TARGET_BOX_Y[0], dc.TARGET_BOX_Z[0]])
-    hi = np.array([dc.TARGET_BOX_X[1], dc.TARGET_BOX_Y[1], dc.TARGET_BOX_Z[1]])
-    pts.append((lo + hi) / 2.0)
+def shell_boundary_sequence():
+    """球面边界探测序列（确定性，复现特定方向/半径的失败区域方便排查）。
+
+    组成：外壳 8 极点（r_max × el/az 四角组合）+ 内壳同 8 点（r_min）+ 球域中心方向中程点。
+    """
+    c = np.asarray(dc.TARGET_SHELL_CENTER, dtype=np.float64)
+    r_lo, r_hi = dc.TARGET_SHELL_R
+    el_lo, el_hi = dc.TARGET_SHELL_ELEV
+    az_lo, az_hi = dc.TARGET_SHELL_AZ
+    pts = []
+    for rr in (r_hi, r_lo):
+        for el in (el_lo, (el_lo + el_hi) / 2.0, el_hi):
+            for az in (az_lo, (az_lo + az_hi) / 2.0, az_hi):
+                pts.append(c + rr * np.array([
+                    np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)]))
     return pts
 
 
@@ -59,7 +61,7 @@ class Target_Publisher:
         self._args = args
         self._rng = np.random.default_rng()
         self._pub = node.create_publisher(PoseStamped, dc.TOPIC_TARGET_POSE, 10)
-        self._seq = corner_sequence() if args.seq else []
+        self._seq = shell_boundary_sequence() if args.seq else []
         self._seq_quat = dc.quat_from_rx_rz(0.0, 0.0)  # 角点统一零姿态
         self._idx = 0
         self._timer = node.create_timer(self.FIRST_DELAY_S, self._tick)
@@ -115,7 +117,8 @@ class Target_Publisher:
 def main():
     parser = argparse.ArgumentParser(description="G1DArm-Reach 目标发布器")
     parser.add_argument("--random", action="store_true", help="随机采样模式（缺省）")
-    parser.add_argument("--seq", type=int, default=0, help="角点序列模式，发前 N 个(<=9)")
+    parser.add_argument("--seq", type=int, default=0,
+                        help="球面边界探测序列，发前 N 个(<=18)")
     parser.add_argument("--pos", type=float, nargs=3, metavar=("X", "Y", "Z"))
     parser.add_argument("--quat", type=float, nargs=4, metavar=("W", "X", "Y", "Z"))
     parser.add_argument("--theta", type=float, default=None, help="指向角 rad")

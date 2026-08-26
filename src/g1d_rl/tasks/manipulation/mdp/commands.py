@@ -1,8 +1,11 @@
 """
 目标位姿命令（决策 8/13/14 采样语义，忠实复刻参考项目 _sample_goal）。
 
-每个 episode 开始时，在相对底座（左臂 Y 正区）的区间内随机采样目标位姿：
-    位置      pos  = uniform(target_x/y/z)                     (3,)
+每个 episode 开始时，在相对底座的区间内随机采样目标位姿：
+    位置      pos  = ranges.mode 分支：                          (3,)
+                "box"    uniform(target_x/y/z)                    （旧盒语义，留档可回滚）
+                "sphere" center + r·[cos(el)cos(az), cos(el)sin(az), sin(el)]
+                         以肩为心球形厚壳 ∩ 角度扇带（可达空间重塑，ADR 0003）
     姿态      quat = Rx(roll)·Rz(theta)，四元数 w>0 归一化     (4,)
 目标内部表示统一为 [pos(3), quat(4)]（7 维命令，obs/reward 按此切分）。
 
@@ -56,11 +59,28 @@ def quat_from_rx_rz(roll: torch.Tensor, theta: torch.Tensor) -> torch.Tensor:
 
 @configclass
 class ReachGoalRanges:
-    """目标采样区间（相对 torso_link，决策 14；单位 m / rad）。"""
+    """目标采样区间（相对 torso_link，决策 14；单位 m / rad）。
 
-    x: tuple[float, float] = MISSING
-    y: tuple[float, float] = MISSING
-    z: tuple[float, float] = MISSING
+    mode="box"    轴向 uniform（旧语义，默认参数即历史盒值，留档可回滚）。
+    mode="sphere" 以肩关节为心球形厚壳 ∩ 角度扇带（可达空间重塑，ADR 0003）：
+                      pos = center + r·[cos(el)cos(az), cos(el)sin(az), sin(el)]
+                  el=仰角(+上) / az=方位角(+x→+y 左)，各自 uniform；
+                  局部扇带内极点聚集可忽略，直接均匀采。
+    """
+
+    # -- 模式与球域参数（sphere；r 已按 IK 校准 docs/workspace_calibration.md 定稿 2026-08-26）
+    mode: str = "box"
+    center: tuple[float, float, float] = (0.0039563, 0.10022, 0.24778)
+    # shoulder_pitch 关节在 torso 系位置（g1_left_arm.xml body pos）
+    r: tuple[float, float] = (0.11, 0.37)  # 定稿：r_max P5 / r_min P95（校准报告 §5）
+    elevation: tuple[float, float] = (-1.0472, 1.0472)  # ≈ (-60°, +60°)
+    azimuth: tuple[float, float] = (-0.52, 1.75)  # ≈ (-30°, +100°)，左前半球
+
+    # -- 盒参数（box；默认=2026-08-26 弃用前的历史值：远角距肩 0.586m > 臂展 0.41m）
+    x: tuple[float, float] = (0.10, 0.43)
+    y: tuple[float, float] = (0.05, 0.45)  # 左臂 Y 正区
+    z: tuple[float, float] = (0.05, 0.35)
+
     theta: tuple[float, float] = MISSING
     roll: tuple[float, float] = MISSING
 
@@ -94,15 +114,29 @@ class TargetPoseCommand(CommandTerm):
     def _resample_command(self, env_ids) -> None:
         """CommandManager reset 回调 → 完整重采样目标位姿。"""
         r = self.cfg.ranges
-        # 位置：uniform 采样
-        pos = torch.stack(
-            [
-                self._rand_uniform(env_ids, r.x),
-                self._rand_uniform(env_ids, r.y),
-                self._rand_uniform(env_ids, r.z),
-            ],
-            dim=-1,
-        )  # (n, 3)
+        # 位置：按 mode 分支采样（box=轴向 uniform / sphere=肩心球壳）
+        if r.mode == "sphere":
+            rad = self._rand_uniform(env_ids, r.r)
+            az = self._rand_uniform(env_ids, r.azimuth)
+            el = self._rand_uniform(env_ids, r.elevation)
+            center = torch.tensor(r.center, device=self.device, dtype=torch.float32)
+            pos = center + torch.stack(
+                [
+                    rad * torch.cos(el) * torch.cos(az),
+                    rad * torch.cos(el) * torch.sin(az),
+                    rad * torch.sin(el),
+                ],
+                dim=-1,
+            )  # (n, 3)，torso 系
+        else:
+            pos = torch.stack(
+                [
+                    self._rand_uniform(env_ids, r.x),
+                    self._rand_uniform(env_ids, r.y),
+                    self._rand_uniform(env_ids, r.z),
+                ],
+                dim=-1,
+            )  # (n, 3)
         # 姿态：Rx(roll)·Rz(theta)，w>0 归一化
         theta = self._rand_uniform(env_ids, r.theta)
         roll = self._rand_uniform(env_ids, r.roll)

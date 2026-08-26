@@ -2,7 +2,7 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：**完整训练已完成**（50000 iter，reward 12.91，ckpt=model_49999 已存 `models/`）；正确 ckpt 验收 **71.1%**（<90% 未达标，且 iter9900 即平台 ~70%）；失败模式诊断=失败全「双超」整目标放弃 + x 向失败率 18→41% 单调升 → **可达边界嫌疑＞奖励整形**，训练方向三选一待定（缩目标盒 / IK 可达半径 / 姿态整形续训）。**NX 真机首验跑通**（08-26）：执行层包 `src/g1_arm_controller_rl/`（复制老 MuJoCo 执行层+本项目 py 版 rl_policy）+ `src/g1d_rl/deploy/` 部署链上机成功，臂能追目标；关键坑=「锚定实测增量语义下命令限速=力矩上限」，velocity_limit 默认已改 3.0，见 [deploy/README.md](src/g1d_rl/deploy/README.md)。GUI 目标红球已接 debug_vis 实时同步（原静态占位球误导已除）；eval 脚本 close() 挂死已用 os._exit(0) 根治（点 X 即关、headless 自退）。详见 [PROGRESS.md](PROGRESS.md) 最新快照。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
+> **当前状态**：**球域改造 + IK 校准定稿完成**（08-26，ADR 0003）：目标=以 shoulder_pitch 为心厚壳球域，torso 系肩心 (0.004,0.100,0.248)，**r=(0.11,0.37)**（IK 校准 P5/P95 定稿）×**el∈(-60°,+60°)**（08-26 拍板扩带，补扫可达 96~100%）×az∈(-30°,+100°)；解决旧盒远角 0.586m＞臂展 0.4105m 不可达根因（旧 71.1% 失败全「双超」+ x 向单调升）。报告见 [docs/workspace_calibration.md](docs/workspace_calibration.md)：位置可达 78.7%、姿态±90° 联合可行仅 28%。用户拍板：厚壳体积/从头重训 50k/**姿态±90° 暂不动先看数**（若重训后「双超」仍高再议收窄 roll/θ 至 ±60°）。训练侧 sphere 双模式+部署触点+ADRs 全同步。**下一步**：500 iter 冒烟（零 NaN）→ 50k 从头重训 → eval ≥90% 新基线。⚠️ 部署链 NX 真机已跑通（08-26）：执行层包 `src/g1_arm_controller_rl/` + `src/g1d_rl/deploy/` 上机成功，臂能追目标；关键坑=「锚定实测增量语义下命令限速=力矩上限」，velocity_limit 默认已改 3.0（见 [deploy/README.md](src/g1d_rl/deploy/README.md)）。GUI 目标红球已接 debug_vis 实时同步；eval 脚本 close() 挂死已用 os._exit(0) 根治。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
 
 ## 文档索引
 

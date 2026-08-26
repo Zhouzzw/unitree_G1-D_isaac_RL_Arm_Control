@@ -75,15 +75,20 @@ ros2 launch g1_arm_controller_rl real_robot.launch.py   # 默认 real 真机
 # 4. 另开终端发目标（台架联调）
 python3 install/g1_arm_controller_rl/share/g1_arm_controller_rl/scripts/target_publisher.py \
     --pos 0.30 0.25 0.20 --theta 0.0 --roll 1.5708 --once
-# 或连续随机: ... --random --interval 12.0
+# 或连续随机: ... --random --interval 12.0   （球域内采样，2026-08-26 起与训练同分布）
 ```
+
+**目标位置有效域（ADR 0003）**：训练目标已从盒采样改为「以肩关节为心的球形厚壳」，
+torso 系参数：center=(0.004, 0.100, 0.248)，**r∈[0.11, 0.37]**（IK 校准定稿 2026-08-26），
+仰角≈(-60°,+60°)，方位角≈(-30°,+100°)（左前半球）。`--pos` 手动目标请落在该域内，
+否则被 rl_policy_node 的 `in_target_shell` 门禁拒收。定稿依据见 `docs/workspace_calibration.md`。
 
 参数（rl_policy_node)：`control_rate`(50.0) / `velocity_limit_rad_s`(**3.0**，
 命令限速安全层。⚠️ 锚定实测增量语义下 v_lim·dt = 伺服最大跟踪误差 →
 kp×该值 = 可用力矩：曾用老项目调参值 1.2 → 肩仅 4.8 N·m < 重力矩 8~13 N·m，
 真机臂抬不起来；3.0→12 N·m 实测够用，2026-08-26 真机实证。0=纯训练语义，
 每拍增量仍有 DQ_MAX·|act| 兜底) / `action_smooth`(0=关，EMA 平滑) /
-`ws_pad_m`(0，采样盒放宽量)。launch 参数另见
+`ws_pad_m`(0，目标球域放宽量)。launch 参数另见
 `src/g1_arm_controller_rl/launch/real_robot.launch.py` 头注释。
 
 ## 与老 MuJoCo 部署节点的语义差异（勿按老代码改回！）
