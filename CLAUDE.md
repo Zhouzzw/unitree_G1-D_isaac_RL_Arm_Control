@@ -2,7 +2,7 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：**球域改造 + IK 校准定稿完成**（08-26，ADR 0003）：目标=以 shoulder_pitch 为心厚壳球域，torso 系肩心 (0.004,0.100,0.248)，**r=(0.11,0.37)**（IK 校准 P5/P95 定稿）×**el∈(-60°,+60°)**（08-26 拍板扩带，补扫可达 96~100%）×az∈(-30°,+100°)；解决旧盒远角 0.586m＞臂展 0.4105m 不可达根因（旧 71.1% 失败全「双超」+ x 向单调升）。报告见 [docs/workspace_calibration.md](docs/workspace_calibration.md)：位置可达 78.7%、姿态±90° 联合可行仅 28%。用户拍板：厚壳体积/从头重训 50k/**姿态±90° 暂不动先看数**（若重训后「双超」仍高再议收窄 roll/θ 至 ±60°）。训练侧 sphere 双模式+部署触点+ADRs 全同步。**下一步**：500 iter 冒烟（零 NaN）→ 50k 从头重训 → eval ≥90% 新基线。⚠️ 部署链 NX 真机已跑通（08-26）：执行层包 `src/g1_arm_controller_rl/` + `src/g1d_rl/deploy/` 上机成功，臂能追目标；关键坑=「锚定实测增量语义下命令限速=力矩上限」，velocity_limit 默认已改 3.0（见 [deploy/README.md](src/g1d_rl/deploy/README.md)）。GUI 目标红球已接 debug_vis 实时同步；eval 脚本 close() 挂死已用 os._exit(0) 根治。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
+> **当前状态**：**球域改造 + IK 校准 + 课程/DR 改造完成**（08-27，ADR 0003/0004）：目标=以 shoulder_pitch 为心厚壳球域，torso 系肩心 (0.004,0.100,0.248)，**r=(0.11,0.37)** × **el∈(-60°,+60°)** × az∈(-30°,+100°)；旧盒远角 0.586m＞臂展 0.4105m 不可达根因已解（报告 [docs/workspace_calibration.md](docs/workspace_calibration.md)：位置可达 78.7%、姿态±90° 联合可行仅 28%，**±90° 暂不动先看数**）。**ADR 0004 课程+DR**（移植参考项目两件套，见 [docs/adr/0004-课程与域随机化改造.md](docs/adr/0004-课程与域随机化改造.md)）：步数驱动跳变课程 5 阶段（静态 0→2cm/5cm/15cm/full_range 跟随，push 0.15/0.30 渐进，全局步数推进）+ DR 全家桶（动作延迟 U{0,1,2}控制步、质量 ×0.8~1.2、腕质量独立 ×0.8~3.0、PD 增益 ±20%、摩擦 abs U(0,0.5)）——**训练全开，Play/eval 全旁路（口径不变）**；三连冒烟全绿零 NaN。**下一步**：50k 从头重训 → eval ≥90% 新基线。⚠️ 部署链 NX 真机已跑通（08-26）：执行层包 `src/g1_arm_controller_rl/` + `src/g1d_rl/deploy/` 上机成功；关键坑=「锚定实测增量语义下命令限速=力矩上限」，velocity_limit 默认 3.0（[deploy/README.md](src/g1d_rl/deploy/README.md)）。GUI 目标红球已接 debug_vis；eval close() 用 os._exit(0)。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
 
 ## 文档索引
 

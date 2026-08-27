@@ -1,21 +1,22 @@
 """
-G1DArm-Reach 任务环境配置（基础 reaching，决策 8/9/12/13/14 全量复刻参考项目 config.py）。
+G1DArm-Reach 任务环境配置（基础 reaching + 课程/DR 改造 ADR 0004）。
 
 结构自底向上（对齐 unitree_rl_lab）+ 本域自建 mdp：
     SceneCfg        场景（单臂 + 地面 + 目标可视点）
-    CommandsCfg     TargetPoseCommand（目标位姿采样，决策 14）
-    ActionsCfg      JointDeltaPositionAction（Δq 增量，决策 9）
+    CommandsCfg     TargetPoseCommand（目标位姿采样 + 跳变课程）
+    ActionsCfg      DelayedJointDeltaPositionAction（Δq 增量 + 动作延迟 DR）
     ObservationsCfg 28 维（决策 12：q/dq/ee_pos/ee_quat/goal）
     RewardsCfg      8 项（决策 13 权重直搬）
     TerminationsCfg time_out（固定 episode，无提前终止）
-    EventCfg        关节初始化 +（push 预留，首版关）
+    EventCfg        关节初始化 + DR 全家桶（质量/PD 增益/摩擦）+ push 按课程渐进
     G1DArmReachCfg  汇总
-    G1DArmPlayEnvCfg 回放（关随机化）
+    G1DArmPlayEnvCfg 回放（关课程关 DR，口径可复现）
 
 ✅ 状态（2026-08-22）：编译验证 M1/M2/M3 全绿 + 30iter 训练冒烟通过
   （4942 steps/s、episode 331 步、零异常终止）；全部数值与参考项目一致，训练期未再改动。
 """
 import math
+import os
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -60,6 +61,16 @@ _TARGET_ROLL  = (-1.5708, 1.5708)  # ±90° 开合
 _EE_FRAME = "left_wrist_yaw_link"
 _CMD = "target_pose"
 
+# DR 质量随机化的 body 集合：7 个臂 link 去掉腕部（腕由 rand_wrist_mass 单独宽区间处理）
+_DR_BODY_NAMES = [
+    "left_shoulder_pitch_link",
+    "left_shoulder_roll_link",
+    "left_shoulder_yaw_link",
+    "left_elbow_link",
+    "left_wrist_roll_link",
+    "left_wrist_pitch_link",
+]
+
 
 @configclass
 class G1DArmSceneCfg(InteractiveSceneCfg):
@@ -80,7 +91,7 @@ class G1DArmSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class CommandsCfg:
-    """目标位姿命令（决策 8/14，episode 内固定，reset 重采样）。"""
+    """目标位姿命令（决策 8/14 + 跳变课程 ADR 0004，训练期按全局步数渐进）。"""
 
     target_pose = mdp.TargetPoseCommandCfg(
         asset_name="robot",
@@ -96,17 +107,20 @@ class CommandsCfg:
         resampling_time_range=(8.0, 8.0),  # = episode 时长 → 每 episode 采样一次
         num_commands=7,                     # [pos(3), quat(4)]
         debug_vis=True,                     # 目标红球（修复：随命令同步，GUI/回放可见）
+        curriculum_enable=True,             # 训练开课程；Play 配置关（口径可复现）
+        follow_curriculum=mdp.default_follow_curriculum(),
     )
 
 
 @configclass
 class ActionsCfg:
-    """动作空间：Δq 增量（决策 9），scale = dq_max。"""
+    """动作空间：Δq 增量（决策 9）+ 动作延迟 DR（ADR 0004，模拟真机 DDS 滞后）。"""
 
-    joint_delta_pos = mdp.JointDeltaPositionActionCfg(
+    joint_delta_pos = mdp.DelayedJointDeltaPositionActionCfg(
         asset_name="robot",
         joint_names=G1D_JOINT_ORDER,
         scale=_DQ_MAX,
+        delay_max_steps=2,  # U{0,1,2} 控制步延迟 @50Hz；Play 配置置 0
     )
 
 
@@ -185,19 +199,56 @@ class TerminationsCfg:
 
 @configclass
 class EventCfg:
-    """事件：关节初始化（决策 15 init_q_std=0.02）。push 预留（首版关闭）。"""
+    """事件：关节初始化 + DR 全家桶 + push（ADR 0004；Play 配置统一关）。"""
 
     reset_arm_joints = EventTerm(
         func=mdp.reset_arm_joints, mode="reset",
         params={"asset_cfg": SceneEntityCfg("robot"), "std": 0.02, "randomize": True},
     )
-    # push 扰动（决策 21，首版关闭；启用时放开并以 0 起步强度细调）
-    # push_robot = EventTerm(
-    #     func=mdp.apply_external_force_torque, mode="interval",
-    #     interval_range_s=(5.0, 8.0),
-    #     params={"asset_cfg": SceneEntityCfg("robot", body_names=[_EE_FRAME]),
-    #             "force_range": (0.0, 0.0), "torque_range": (0.0, 0.0)},
-    # )
+    # -- DR 质量：全身非腕 link ×0.8~1.2（inertia 同比例重算，保持惯量/质量比）--
+    rand_mass = EventTerm(
+        func=mdp.GatedRandomizeMass, mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=_DR_BODY_NAMES),
+                "mass_distribution_params": (0.8, 1.2), "operation": "scale",
+                "recompute_inertia": True, "enable": True},
+    )
+    # -- DR 腕部质量独立宽区间：真机夹爪 0.3~0.5kg 真实附加，全局倍率盖不住。
+    #    参考项目是「全局×腕部」级联乘积，此处单区间近似产品分布
+    #   （IsaacLab 质量项内部先重置 default 再随机化，两次调用不叠加，无法直接级联）--
+    rand_wrist_mass = EventTerm(
+        func=mdp.GatedRandomizeMass, mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=[_EE_FRAME]),
+                "mass_distribution_params": (0.8, 3.0), "operation": "scale",
+                "recompute_inertia": True, "enable": True},
+    )
+    # -- DR PD 增益：kp/kd 同 scale ±20%（真机执行器公差；隐式 PD 经 write_*_to_sim 生效）--
+    rand_gains = EventTerm(
+        func=mdp.GatedRandomizeActuatorGains, mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot"),
+                "stiffness_distribution_params": (0.8, 1.2),
+                "damping_distribution_params": (0.8, 1.2),
+                "operation": "scale", "enable": True},
+    )
+    # -- DR 摩擦：USD 基线为 0，scale 无效 → abs 绝对采样 U(0, 0.5) N·m（库仑摩擦阈值量级，
+    #    对齐参考项目「真机摩擦随温度/磨损变化」动机）--
+    rand_friction = EventTerm(
+        func=mdp.GatedRandomizeJointParameters, mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot"),
+                "friction_distribution_params": (0.0, 0.5), "operation": "abs",
+                "enable": True},
+    )
+    # -- push 关节力矩冲量：间隔触发，强度/开关实时读 target_pose 当前课程阶段
+    #   （stage 表内 push_scale 门控 → 课程前期自动不推）；40ms 短时冲量 --
+    push_arm = EventTerm(
+        func=mdp.PushJointTorque, mode="interval", interval_range_s=(5.0, 8.0),
+        params={"asset_cfg": SceneEntityCfg("robot"), "command_name": _CMD,
+                "push_max_joints": 2, "duration_steps": 2},
+    )
+    # 重置清力矩缓冲（防上一 episode 的 push 残留推力带入新 episode）
+    zero_effort_on_reset = EventTerm(
+        func=mdp.zero_joint_effort, mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot")},
+    )
 
 
 @configclass
@@ -221,16 +272,29 @@ class G1DArmReachCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 0.005
         self.sim.render_interval = self.decimation
         self.sim.physx.gpu_max_rigid_patch_count = 10 * 2**15
+        # 课程阈值缩放（冒烟快速跨阶段用：G1D_CURRICULUM_SCALE=1e-6 → 500 iter 走完全部阶段；
+        # 默认 1.0 = 原课程表）
+        scale = float(os.environ.get("G1D_CURRICULUM_SCALE", "1.0"))
+        for st in self.commands.target_pose.follow_curriculum:
+            st.step = int(st.step * scale)
         # 目标可视球由 TargetPoseCommand.debug_vis 驱动（commands.py _debug_vis_callback
         # 每帧把红球摆到采样目标 world 位姿；原静态占位球 8-25 已移除）
 
 
 @configclass
 class G1DArmPlayEnvCfg(G1DArmReachCfg):
-    """回放/评估：关闭随机化保证可复现 + 小批量。"""
+    """回放/评估：关课程关 DR 保证可复现 + 小批量（口径与 ≥90% 基线定义一致）。"""
 
     def __post_init__(self):
         super().__post_init__()
         self.scene.num_envs = 16
         # 回放固定初始位形（关随机化，选可复现）
         self.events.reset_arm_joints.params["randomize"] = False
+        # -- ADR 0004：训练期课程/DR 全部旁路 --
+        self.commands.target_pose.curriculum_enable = False  # 目标 episode 内固定
+        self.actions.joint_delta_pos.delay_max_steps = 0      # 无动作延迟
+        self.events.rand_mass.params["enable"] = False
+        self.events.rand_wrist_mass.params["enable"] = False
+        self.events.rand_gains.params["enable"] = False
+        self.events.rand_friction.params["enable"] = False
+        # push 由课程阶段门控（stage0 push_scale=0 → 自动不推），无需额外开关

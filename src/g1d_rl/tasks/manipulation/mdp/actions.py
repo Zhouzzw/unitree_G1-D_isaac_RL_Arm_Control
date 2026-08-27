@@ -90,6 +90,66 @@ class JointDeltaPositionAction(ActionTerm):
         self._processed_actions[env_ids] = current[env_ids]
 
 
+class DelayedJointDeltaPositionAction(JointDeltaPositionAction):
+    """带动作延迟的 Δq 增量项（DR：模拟真机 DDS 50Hz + 电机响应滞后，ADR 0004）。
+
+    复刻参考项目 g1_reach_env.step() 的 FIFO 语义（~/G1D_Arm_RL_ws）：
+    每 env 于 reset 采样 delay ∈ U{0..delay_max_steps}，策略输出先进缓冲、延迟 d 步生效
+    （d=0 立即生效 = 与无延迟完全一致）。delay_max_steps ≤ 2 用两级槽位实现：
+        a_eff = [a_now, prev1, prev2][d]    取出后再移位 prev2 ← prev1 ← a_now
+    raw_actions 仍存「未延迟」原始输出 —— action_rate 奖励罚的是策略命令抖动
+    （对应部署侧策略颤振源，参考项目同款显式选择）。
+    缓冲清零初始化：reset 后首 d 步增量为 0 = 保持原位（与参考 FIFO 零初始化一致）。
+    """
+
+    cfg: "DelayedJointDeltaPositionActionCfg"
+    """The configuration of the action term."""
+
+    def __init__(self, cfg: "DelayedJointDeltaPositionActionCfg", env: object):
+        super().__init__(cfg, env)
+        # 每 env 延迟步数（reset 重采）；两级历史槽位（真机 DDS ~20ms ≈ 1 控制步 @50Hz，2 步封顶）
+        self._delay_steps = torch.zeros(self.num_envs, device=self.device, dtype=torch.long)
+        self._prev_action_1 = torch.zeros(self.num_envs, self.action_dim, device=self.device)
+        self._prev_action_2 = torch.zeros_like(self._prev_action_1)
+
+    def process_actions(self, actions: torch.Tensor):
+        """按 per-env 延迟取生效动作，再走父类增量语义。"""
+        # 基类字段存「未延迟」动作：action_rate 奖励读这里（罚原始命令抖动）
+        self._raw_actions[:] = actions
+        if self.cfg.delay_max_steps <= 0:
+            super().process_actions(actions)  # 零延迟 = 父类原行为
+            return
+        eff = actions.clone()
+        mask_1 = self._delay_steps == 1
+        mask_2 = self._delay_steps >= 2
+        eff[mask_1] = self._prev_action_1[mask_1]
+        eff[mask_2] = self._prev_action_2[mask_2]
+        # 移位后缓存当前输出（FIFO 入队）
+        self._prev_action_2[:] = self._prev_action_1
+        self._prev_action_1[:] = actions
+        self._apply_delta(eff)
+
+    def _apply_delta(self, action: torch.Tensor):
+        """父类增量语义：target = clip(current_q + scale·action, 限位)。"""
+        current = self._asset.data.joint_pos[:, self._joint_ids]
+        limits = self._asset.data.joint_pos_limits[:, self._joint_ids]
+        self._processed_actions[:] = (current + self.cfg.scale * action).clamp_(
+            limits[..., 0], limits[..., 1]
+        )
+
+    def reset(self, env_ids):
+        """重采样各 env 延迟并清缓冲（首 d 步保持原位）。"""
+        super().reset(env_ids)
+        if isinstance(env_ids, slice):
+            env_ids = torch.arange(self.num_envs, device=self.device)
+        n = env_ids.shape[0]
+        self._delay_steps[env_ids] = torch.randint(
+            0, max(self.cfg.delay_max_steps, 0) + 1, (n,), device=self.device
+        )
+        self._prev_action_1[env_ids] = 0.0
+        self._prev_action_2[env_ids] = 0.0
+
+
 @configclass
 class JointDeltaPositionActionCfg(ActionTermCfg):
     """Δq 增量动作配置。scale = dq_max（单步增量上限 rad，决策 9）。"""
@@ -98,3 +158,11 @@ class JointDeltaPositionActionCfg(ActionTermCfg):
     joint_names: list[str] = None
     scale: float = 1.0  # = dq_max
     class_type: type = JointDeltaPositionAction
+
+
+@configclass
+class DelayedJointDeltaPositionActionCfg(JointDeltaPositionActionCfg):
+    """带延迟 Δq 增量配置。delay_max_steps=0 关闭（回放/部署复现用）。"""
+
+    class_type: type = DelayedJointDeltaPositionAction
+    delay_max_steps: int = 2  # 延迟上限（控制步数 @50Hz；0=关）
