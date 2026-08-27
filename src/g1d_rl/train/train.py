@@ -22,6 +22,7 @@ import torch
 import gymnasium as gym
 import inspect
 import shutil
+import statistics
 from datetime import datetime
 from importlib import metadata
 
@@ -99,6 +100,47 @@ import g1d_rl.tasks  # noqa: F401,F403,E402
 from g1d_rl.utils.export_deploy_cfg import export_deploy_cfg  # noqa: E402
 
 
+class BestModelOnPolicyRunner(OnPolicyRunner):
+    """在 rsl_rl 定期快照基础上，额外按 episode 奖励均值挑选 best 模型保存。
+
+    rsl_rl 5.x 原生 `OnPolicyRunner.learn()` 只有 `save_interval` 定期快照 + 末尾 final 模型，
+    **没有 best model 机制**（site-packages 已核实）。本子类重写 `save()`：
+
+    - 每次保存普通 checkpoint 时（含 save_interval 快照与末尾 final），
+      用 `logger.rewbuffer`（最近 ≤100 个完成 episode 的累计奖励）均值做进度指标；
+    - 若优于历史 best，额外写一份 `model_best.pt`（直接 torch.save，避免递归 save()）。
+    - `model_best.pt` 与普通 checkpoint 同格式（含 `alg.save()` + `iter` + `infos`），
+      可被 `runner.load(model_best.pt)` 直接续训，也可被 eval 加载评估。
+
+    设计取舍：比较频率 = save_interval（默认 100 iter），不打断训练、不引入 eval 开销；
+    rewbuffer maxlen=100 → best 代表「最近 ~100 episode 均值最优」，是训练进度的合理代理。
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._best_reward = float("-inf")
+
+    def save(self, path: str, infos: dict | None = None) -> None:
+        super().save(path, infos)
+        # 仅在主进程日志开启时比较（writer is not None），对齐 learn() 的保存条件
+        if self.logger.writer is None:
+            return
+        buf = self.logger.rewbuffer
+        mean_rew = statistics.mean(buf) if buf else float("-inf")
+        if mean_rew > self._best_reward:
+            self._best_reward = mean_rew
+            best_path = os.path.join(self.logger.log_dir, "model_best.pt")
+            saved_dict = self.alg.save()
+            saved_dict["iter"] = self.current_learning_iteration
+            saved_dict["infos"] = {"best_reward": mean_rew}
+            torch.save(saved_dict, best_path)
+            print(
+                f"[BEST] iter {self.current_learning_iteration} mean_reward={mean_rew:.4f} "
+                f"→ saved {os.path.basename(best_path)}",
+                flush=True,
+            )
+
+
 @hydra_task_config(args_cli.task, "rsl_rl_cfg_entry_point")
 def main(env_cfg: ManagerBasedRLEnvCfg, agent_cfg: RslRlOnPolicyRunnerCfg):
     """Train with RSL-RL agent."""
@@ -150,7 +192,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg, agent_cfg: RslRlOnPolicyRunnerCfg):
 
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 
-    runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
+    runner = BestModelOnPolicyRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
     runner.add_git_repo_to_log(__file__)
     if resume_path:
         print(f"[INFO]: Loading model checkpoint from: {resume_path}")

@@ -111,7 +111,7 @@ def zero_joint_effort(env, env_ids, asset_cfg: SceneEntityCfg):
         robot.data.joint_effort_target[ids] = 0.0
 
 
-def hold_joint_state(env, env_ids, asset_cfg: SceneEntityCfg):
+def hold_joint_state(env, env_ids, asset_cfg: SceneEntityCfg, enable: bool = True):
     """保真初始复位：仅清速度、保持关节当前位形（不采样新位置）。
 
     ⚠️ 替换 `reset_arm_joints` 用（mode="reset" 的 term 会互相覆盖 joint_pos）：
@@ -120,7 +120,12 @@ def hold_joint_state(env, env_ids, asset_cfg: SceneEntityCfg):
 
     对应真机「执行中切目标」（保持当前位形继续追），与课程跳变配合可让策略学到
     episode 中途位形变化下的连续控制，等价于把「任意初始位形」扩展进训练分布。
+
+    enable 门控：Play/eval 须传 False（否则每次 reset 把「当前位形」写回，覆盖
+    reset_arm_joints 的 home 复位 → eval 起始位形不可复现）。
     """
+    if not enable:
+        return
     robot = env.scene[asset_cfg.name]
     ids = _resolve_env_ids(env, env_ids, robot.device)
     q = robot.data.joint_pos[:, :][ids].clone()

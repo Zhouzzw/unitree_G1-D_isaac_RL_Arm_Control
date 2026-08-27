@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import glob
 import os
-import sys
 import time
 
 import numpy as np
@@ -55,11 +54,8 @@ def main():
     parser.add_argument("--task", type=str, default="G1DArm-Reach")
     parser.add_argument("--checkpoint", type=str, default=None, help="显式 checkpoint；缺省取最新")
     AppLauncher.add_app_launcher_args(parser)
-    # 官方范式（unitree_rl_lab train.py:51-58）：parse_known_args 分离自定义参数与 hydra 覆写，
-    # 并重写 sys.argv 只留 hydra 部分——否则 hydra_task_config 内部 hydra.main() 重解析 argv
-    # 会报 "unrecognized arguments" 直接 SystemExit
-    args_cli, hydra_args = parser.parse_known_args()
-    sys.argv = [sys.argv[0]] + hydra_args
+    # 无 hydra 装饰器：直接解析全部自定义参数（不再需要 parse_known_args + sys.argv 重写）
+    args_cli = parser.parse_args()
     args_cli.enable_cameras = False
 
     app_launcher = AppLauncher(args_cli)
@@ -76,15 +72,22 @@ def main():
 
     import g1d_rl.tasks  # noqa: F401  App 启动后注册任务
     from rsl_rl.runners import OnPolicyRunner
-    from isaaclab.envs import ManagerBasedRLEnvCfg
     from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper, handle_deprecated_rsl_rl_cfg
-    from isaaclab_tasks.utils.hydra import hydra_task_config
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
-    @hydra_task_config(args_cli.task, "rsl_rl_cfg_entry_point")
-    def run_eval(env_cfg: ManagerBasedRLEnvCfg, agent_cfg):
-        """整个评估主体必须放在装饰函数体内：hydra_task_config 以参数注入 cfg，
-        返回值被丢弃（官方 train.py 同构），不能在外部"调用取回"配置。"""
+    def run_eval():
+        """评估主体（无 hydra 装饰器）。
+
+        官方 play.py 范式（unitree_rl_lab/scripts/rsl_rl/play.py:70）：用
+        `load_cfg_from_registry(task, "play_env_cfg_entry_point")` 显式加载 **Play 版** cfg
+        （旁路课程/DR），而非 hydra_task_config 硬编码的 env_cfg_entry_point（训练版）。
+        否则 eval 会在课程/DR 全开下测，口径不可复现。
+        """
+        env_cfg = load_cfg_from_registry(args_cli.task, "play_env_cfg_entry_point")
+        agent_cfg = load_cfg_from_registry(args_cli.task, "rsl_rl_cfg_entry_point")
+        # 参数覆写（对齐 parse_env_cfg + play.py）
         env_cfg.scene.num_envs = args_cli.num_envs
+        env_cfg.sim.device = args_cli.device
         # 近机位相机：默认 (7.5,7.5,7.5) 看 0.6m 臂太小；对准臂工作空间中心
         env_cfg.viewer.eye = (1.4, 1.4, 1.1)
         env_cfg.viewer.lookat = (0.0, 0.0, 0.45)
@@ -101,11 +104,22 @@ def main():
             if not runs:
                 print("[Error] 未找到 logs/rsl_rl/G1DArm-Reach/*/，请先训练或 --checkpoint 指定")
                 return
-            # 数值排序取最新：lexicographic sort 会把 model_9900 排到 model_49999 之后
-            # （'9'>'4'），导致取到中途策略（8-25 曾误用 9900 算出 70.1%）。
-            models = sorted(glob.glob(os.path.join(runs[-1], "model_*.pt")),
-                            key=lambda p: int(os.path.basename(p).split("_")[1].split(".")[0]))
-            ckpt = models[-1]
+            # 优先取 best（训练侧 BestModelOnPolicyRunner 落盘，见 train.py）；
+            # 无 best 时数值排序取最新——lexicographic sort 会把 model_9900 排到
+            # model_49999 之后（'9'>'4'），导致取到中途策略（8-25 曾误用 9900 算出 70.1%）。
+            best_path = os.path.join(runs[-1], "model_best.pt")
+            if os.path.isfile(best_path):
+                ckpt = best_path
+            else:
+                models = sorted(
+                    (p for p in glob.glob(os.path.join(runs[-1], "model_*.pt"))
+                     if os.path.basename(p).split("_")[1][0].isdigit()),
+                    key=lambda p: int(os.path.basename(p).split("_")[1].split(".")[0]),
+                )
+                if not models:
+                    print(f"[Error] {runs[-1]} 下无 model_*.pt，请先训练或 --checkpoint 指定")
+                    return
+                ckpt = models[-1]
         print(f"[INFO] Checkpoint: {ckpt}", flush=True)
 
         device = agent_cfg.device
