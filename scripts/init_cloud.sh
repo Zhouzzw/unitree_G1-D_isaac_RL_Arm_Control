@@ -141,6 +141,14 @@ else
     say "已建立 symlink: external/IsaacLab -> ${ISAACLAB_DIR}"
 fi
 
+# --- 1.5 打 rsl_rl 配置补丁（云端 pip 版 IsaacLab 必需） ----------
+# pip 版 isaaclab_rl/rsl_rl 缺 rsl_rl 5.x 新格式配置类（RslRlMLPModelCfg）与
+# deprecated cfg 迁移函数，不打补丁训练崩（详见 docs/cloud_4090_pitfalls.md）。
+if [ -f "scripts/apply_cloud_patch.sh" ]; then
+    say "=== 1.5 应用 rsl_rl 配置补丁 ==="
+    bash scripts/apply_cloud_patch.sh
+fi
+
 # --- 2. 安装 g1d_rl 包 ------------------------------------------
 say "=== 2. 安装 g1d_rl 包 ==="
 pip install -e src --quiet

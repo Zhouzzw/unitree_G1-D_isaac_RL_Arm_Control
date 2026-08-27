@@ -90,8 +90,14 @@ from isaaclab.utils.io import dump_yaml  # noqa: E402
 from isaaclab_rl.rsl_rl import (  # noqa: E402
     RslRlOnPolicyRunnerCfg,
     RslRlVecEnvWrapper,
-    handle_deprecated_rsl_rl_cfg,
 )
+# deprecated cfg 迁移函数：IsaacLab git main（本地 2.3.2+dev）新增；pip 版（云端 2.3.2.post1）
+# 无此导出。本项目 agent_cfg 已用新格式（actor+critic+obs_groups），迁移本就无需执行 →
+# 云端缺失时优雅降级为跳过（本地有则照用，对齐官方 train.py）。
+try:
+    from isaaclab_rl.rsl_rl import handle_deprecated_rsl_rl_cfg  # noqa: E402
+except ImportError:
+    handle_deprecated_rsl_rl_cfg = None
 from isaaclab_tasks.utils import get_checkpoint_path  # noqa: E402
 from isaaclab_tasks.utils.hydra import hydra_task_config  # noqa: E402
 
@@ -147,8 +153,9 @@ def main(env_cfg: ManagerBasedRLEnvCfg, agent_cfg: RslRlOnPolicyRunnerCfg):
     if cli_args is not None:
         agent_cfg = cli_args.update_rsl_rl_cfg(agent_cfg, args_cli)
     # deprecated cfg 迁移（policy→actor/critic、stochastic→distribution_cfg、清除遗留字段）：
-    # 对齐官方 isaaclab_tasks train.py，缺则 rsl_rl>=5 构造报 KeyError/TypeError
-    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, installed_version)
+    # 对齐官方 isaaclab_tasks train.py；云端 isaaclab_rl 无此 API 时跳过（本项目 cfg 已是新格式）
+    if handle_deprecated_rsl_rl_cfg is not None:
+        agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, installed_version)
     env_cfg.scene.num_envs = args_cli.num_envs if args_cli.num_envs is not None else env_cfg.scene.num_envs
     if args_cli.max_iterations is not None:
         agent_cfg.max_iterations = args_cli.max_iterations

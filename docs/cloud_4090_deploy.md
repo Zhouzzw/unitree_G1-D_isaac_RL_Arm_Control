@@ -1,11 +1,14 @@
 # 云端 4090 训练部署手册（算力自由平台）
 
-> **结论**：本项目代码**零改动**即可在云端 RTX 4090 上训练。平台现成镜像
-> `IsaacSim5.1+IsaacLab-2.3.2`（镜像 208/209）与本地环境**完全同版本**
-> （IsaacSim 5.1.0.0 + IsaacLab 2.3.2 + rsl_rl 5.0.1），开箱即用，无需重装环境。
+> **结论**：云端 `IsaacSim5.1 + IsaacLab-2.3.2` 镜像（208/209）与本地同代（IsaacSim 5.1.0.0 +
+> IsaacLab 2.3.2），**但需 3 处 API 适配**（rsl_rl 配置类差异，见 [cloud_4090_pitfalls.md](cloud_4090_pitfalls.md)）。
+> 适配后即可跑通全量训练。
 >
 > **成本**：RTX 4090 / 24GB **138 分/时（≈1.38 元/时）**，12 核 / 50GB 内存。
 > 本地 4060Ti 8GB 跑 512 envs，4090 24GB 可上 **1024~2048 envs**，训练快 3~5 倍。
+
+> ⚠️ **重要**：本文档早前声称「零改动」是**错误的**。2026-08-27 实际部署发现
+> 云端 pip 版 IsaacLab 与本地 git main 有 rsl_rl 配置 API 差异，**必须先打补丁**（见踩坑文档）。
 
 ---
 
@@ -76,6 +79,13 @@ ls   # 应看到 src/ scripts/ assets/ docs/ CLAUDE.md
 cd /root
 bash scripts/init_cloud.sh
 ```
+
+> ⚠️ **云端部署前必须先打 rsl_rl 配置补丁**（pip 版 IsaacLab 与本地 git main 有 API 差异）：
+> ```bash
+> bash scripts/apply_cloud_patch.sh   # 覆盖 isaaclab_rl/rsl_rl 的 5 个配置文件（自动备份 .bak）
+> ```
+> 不打会崩：`ImportError: RslRlMLPModelCfg` / `TypeError: 'stochastic'`。详见
+> [cloud_4090_pitfalls.md](cloud_4090_pitfalls.md)。
 
 **脚本做的事**：
 | 步骤 | 说明 |
