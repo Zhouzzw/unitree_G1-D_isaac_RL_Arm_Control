@@ -2,6 +2,10 @@
 __pycache__/
 *.pyc
 *.pyo
+*.egg-info/
+
+# 打包产物（云端上传包，不入库）
+*.tar.gz
 
 # RL 环境与产出
 models/*.pt

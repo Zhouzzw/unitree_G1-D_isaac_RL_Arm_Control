@@ -133,6 +133,10 @@ bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs
 
 > 项目自己的便捷脚本放 `scripts/`；框架官方脚本直接用 `external/unitree_rl_lab/scripts/`。
 
+### 训练/评估语义（2026-08-27 定稿）
+- **训练侧**：`train.sh` 用 `BestModelOnPolicyRunner`（train.py 内子类化 rsl_rl `OnPolicyRunner`）——rsl_rl 5.x 无原生 best model，按 `logger.rewbuffer` 奖励均值落盘 `model_best.pt`（同格式可续训/eval 加载）。eval 会自动优先选它。
+- **eval/回放侧**：`eval_reach.py` **必须走 Play 版 cfg**——弃 `hydra_task_config`（源码硬编码取训练 cfg），用 `load_cfg_from_registry(task, "play_env_cfg_entry_point")` 显式加载（对齐 unitree play.py）。Play 版旁路课程/DR、复位 mode=home、hold_state 关 → 口径可复现，与 ≥90% 基线定义一致。
+
 ## 开发注意
 
 - **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
