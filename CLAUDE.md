@@ -137,6 +137,14 @@ bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs
 - **训练侧**：`train.sh` 用 `BestModelOnPolicyRunner`（train.py 内子类化 rsl_rl `OnPolicyRunner`）——rsl_rl 5.x 无原生 best model，按 `logger.rewbuffer` 奖励均值落盘 `model_best.pt`（同格式可续训/eval 加载）。eval 会自动优先选它。
 - **eval/回放侧**：`eval_reach.py` **必须走 Play 版 cfg**——弃 `hydra_task_config`（源码硬编码取训练 cfg），用 `load_cfg_from_registry(task, "play_env_cfg_entry_point")` 显式加载（对齐 unitree play.py）。Play 版旁路课程/DR、复位 mode=home、hold_state 关 → 口径可复现，与 ≥90% 基线定义一致。
 
+### 云端 4090 训练（算力自由平台，2026-08-27 实测）
+- **镜像选 `IsaacSim5.1+IsaacLab-2.3.2`（208/209）**，与本地同代（IsaacSim 5.1 + IsaacLab 2.3.2）。**勿选** `IsaacSim5.0+IsaacLab-2.2.1`（100114，旧版 API 不兼容）。
+- **pip 版 IsaacLab 与本地 git main 有 3 处 rsl_rl 配置 API 差异** → 必须先 `bash scripts/apply_cloud_patch.sh` 打补丁（本地 git main 的 isaaclab_rl/rsl_rl 5 文件覆盖云端，补 RslRlMLPModelCfg 等新类 + handle_deprecated_rsl_rl_cfg）。坑全记录 `docs/cloud_4090_pitfalls.md`。
+- **云端无 `isaaclab.sh`**，直接 `python src/g1d_rl/train/train.py --headless --task G1DArm-Reach ...`（pip 版 Kit 自动初始化，等价本地 `isaaclab.sh -p`）。
+- **云端 rsl_rl 预装 3.0.1**，需 `pip install "rsl-rl-lib==5.0.1"`（本项目按 5.x 编写）。
+- 流程：租 4090 → 上传 `g1d_rl_upload.tar.gz` → `bash scripts/init_cloud.sh`（自动补丁+装包+冒烟）→ `nohup python train.py --headless --num_envs 2048 --max_iterations 50000 &`。手册 `docs/cloud_4090_deploy.md`。
+- 4090 24GB 可上 **2048 envs**（本地 4060Ti 8GB 只能 512），训练快 3~5 倍。
+
 ## 开发注意
 
 - **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
