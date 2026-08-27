@@ -24,6 +24,7 @@ from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 __all__ = [
     "apply_external_force_torque",
     "reset_arm_joints",
+    "hold_joint_state",
     "zero_joint_effort",
     "PushJointTorque",
     "GatedRandomizeMass",
@@ -32,15 +33,24 @@ __all__ = [
 ]
 
 
-def reset_arm_joints(env, env_ids, asset_cfg: SceneEntityCfg, std: float = 0.02, randomize: bool = True):
-    """重置关节：零位 + 高斯扰动 N(0, std)（对齐参考 _reset_state init_q_std=0.02）。
+def reset_arm_joints(
+    env, env_ids, asset_cfg: SceneEntityCfg,
+    std: float = 0.02, randomize: bool = True, mode: str = "full",
+    limit_margin: float = 0.08,
+):
+    """重置关节初始位形（三种模式，ADR 0004 升级）。
 
-    完全对称零位 → 失败；加小幅扰动打破对称（决策 15 初始化语义）。
-    0.54 EventTerm 对 reset 事件以 func(env, env_ids, **params) 调用，故须显式 `env_ids` 参数。
-
-    2026-08-22 修正：不复用 `find_joints(".*")` —— 0.54 对全匹配返回 `slice(None)`，
-    `torch.as_tensor` 直接报 "Could not infer dtype of slice"；改用 `torch.arange` 全关节。
-    env_ids 兼容 slice（PhysX 后端不接受 slice 作为 env 索引，统一转 int 张量）。
+    mode:
+      "full"    默认｜训练：限位**安全子空间**内均匀采样任意位形（拉起鲁棒性）——
+                安全子空间 = 限位两侧各内缩 `limit_margin × 跨度`（默认 8% → 覆盖 84%
+                区间），避免采到极限边缘触发 `joint_out_of_bound` 数值误判。
+      "full_half" 探索辅助｜全随机里混「限位前半程」域（≤midpoint），制造中位域样本——
+                纯 full 分布 EE 在中间球带概率低，策略会依赖 EE 初始观测；混后半程
+                域样本教它不依赖。仅与 mode="full" 配套用。
+      "home"     旧语义｜零位 + 高斯 N(0, std)（Play/eval 复现用，可复现基线）。
+    速度恒清零。
+    ⚠️ 限位本身 = 机械安全空间（限位内连杆不相碰 + sim filter_collisions），全限位采样
+    不会产生「插穿身体」的不可达位形；余量主要是规避极限边缘的数值陷阱。
     """
     robot = env.scene[asset_cfg.name]
     # 关节索引：显式指定优先（兼容 int 列表/切片），否则取全部关节
@@ -55,10 +65,23 @@ def reset_arm_joints(env, env_ids, asset_cfg: SceneEntityCfg, std: float = 0.02,
         env_idx = torch.arange(env.num_envs, device=robot.device)
     else:
         env_idx = torch.as_tensor(env_ids, device=robot.device)
-    default_pos = robot.data.default_joint_pos[:, idx][env_idx].clone()
-    if randomize and std > 0.0:
-        default_pos = default_pos + torch.randn_like(default_pos) * std
-    robot.write_joint_state_to_sim(position=default_pos, velocity=torch.zeros_like(default_pos), joint_ids=idx, env_ids=env_idx)
+    if randomize and mode != "home":
+        # 安全子空间：每侧内缩 margin×跨度（lim 为每 env 张量 (num_envs, num_joints, 2)）
+        limits = robot.data.joint_pos_limits[:, idx]
+        lo, hi = limits[..., 0], limits[..., 1]
+        span = hi - lo
+        lo_safe, hi_safe = lo + limit_margin * span, hi - limit_margin * span
+        q = lo_safe + torch.rand_like(lo) * (hi_safe - lo_safe)  # 全域 U(lo_safe,hi_safe)
+        if mode == "full_half":
+            # 限位前半程域 [lo_safe, midpoint]（混合均匀采样，制造中位 EE 样本）
+            q = lo_safe + torch.rand_like(lo) * (hi_safe - lo_safe) * 0.5
+        init_pos = q[env_idx]
+    else:
+        default_pos = robot.data.default_joint_pos[:, idx][env_idx].clone()
+        if randomize and std > 0.0:  # mode="home" + randomize=True：旧小噪声语义
+            default_pos = default_pos + torch.randn_like(default_pos) * std
+        init_pos = default_pos
+    robot.write_joint_state_to_sim(position=init_pos, velocity=torch.zeros_like(init_pos), joint_ids=idx, env_ids=env_idx)
 
 
 def _resolve_env_ids(env, env_ids, device) -> "torch.Tensor":
@@ -86,6 +109,24 @@ def zero_joint_effort(env, env_ids, asset_cfg: SceneEntityCfg):
     ids = _resolve_env_ids(env, env_ids, robot.device)
     if ids.numel() > 0:
         robot.data.joint_effort_target[ids] = 0.0
+
+
+def hold_joint_state(env, env_ids, asset_cfg: SceneEntityCfg):
+    """保真初始复位：仅清速度、保持关节当前位形（不采样新位置）。
+
+    ⚠️ 替换 `reset_arm_joints` 用（mode="reset" 的 term 会互相覆盖 joint_pos）：
+    同一事件里两个写位形函数并存 → 后写者胜出 → 「全随机 + 保真」组合会退化成全随机。
+    用保真复位时把 reset_arm_joints 的随机化关掉（std=0/mode="home"）或二选一。
+
+    对应真机「执行中切目标」（保持当前位形继续追），与课程跳变配合可让策略学到
+    episode 中途位形变化下的连续控制，等价于把「任意初始位形」扩展进训练分布。
+    """
+    robot = env.scene[asset_cfg.name]
+    ids = _resolve_env_ids(env, env_ids, robot.device)
+    q = robot.data.joint_pos[:, :][ids].clone()
+    robot.write_joint_state_to_sim(
+        position=q, velocity=torch.zeros_like(q), joint_ids=slice(None), env_ids=ids
+    )
 
 
 class PushJointTorque(ManagerTermBase):

@@ -203,7 +203,14 @@ class EventCfg:
 
     reset_arm_joints = EventTerm(
         func=mdp.reset_arm_joints, mode="reset",
-        params={"asset_cfg": SceneEntityCfg("robot"), "std": 0.02, "randomize": True},
+        params={"asset_cfg": SceneEntityCfg("robot"),
+                "std": 0.02, "randomize": True, "mode": "full"},
+    )
+    # 保真初始复位：保持关节当前位形仅清速度（对应真机执行中切目标；让策略学到
+    # episode 中途位形变化下的连续控制）。默认关闭（与全随机二选一，见事件注释）。
+    hold_state_on_reset = EventTerm(
+        func=mdp.hold_joint_state, mode="reset",
+        params={"asset_cfg": SceneEntityCfg("robot")},
     )
     # -- DR 质量：全身非腕 link ×0.8~1.2（inertia 同比例重算，保持惯量/质量比）--
     rand_mass = EventTerm(
@@ -290,6 +297,8 @@ class G1DArmPlayEnvCfg(G1DArmReachCfg):
         self.scene.num_envs = 16
         # 回放固定初始位形（关随机化，选可复现）
         self.events.reset_arm_joints.params["randomize"] = False
+        self.events.reset_arm_joints.params["mode"] = "home"
+        self.events.hold_state_on_reset.params["asset_cfg"] = SceneEntityCfg("robot")  # 保持存在即可，默认关
         # -- ADR 0004：训练期课程/DR 全部旁路 --
         self.commands.target_pose.curriculum_enable = False  # 目标 episode 内固定
         self.actions.joint_delta_pos.delay_max_steps = 0      # 无动作延迟
