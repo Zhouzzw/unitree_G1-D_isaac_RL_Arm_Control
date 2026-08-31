@@ -45,7 +45,7 @@ class Rl_Policy_Node:
     """RL 策略执行节点（组合 rclpy.Node，50Hz 控制循环）。"""
 
     def __init__(self, node, model_path, control_rate=50.0,
-                 velocity_limit_rad_s=1.2, action_smooth=0.0, ws_pad_m=0.0):
+                 velocity_limit_rad_s=1.2, action_smooth=0.0, ws_pad_m=0.05):
         self._node = node
         self._dq_max = dc.DQ_MAX
         self._v_lim = velocity_limit_rad_s   # 命令限速 rad/s（安全层，0=不限）
@@ -232,7 +232,7 @@ def main():
     node.declare_parameter("control_rate", 50.0)
     node.declare_parameter("velocity_limit_rad_s", 1.2)
     node.declare_parameter("action_smooth", 0.0)
-    node.declare_parameter("ws_pad_m", 0.0)
+    node.declare_parameter("ws_pad_m", 0.05)
     model_path = node.get_parameter("model_path").value
     if not model_path:
         node.get_logger().fatal("缺少 model_path（-p model_path:=... 或 --model）")

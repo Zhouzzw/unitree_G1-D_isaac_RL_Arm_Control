@@ -63,7 +63,7 @@ def generate_launch_description():
     control_rate           = LaunchConfiguration('control_rate',            default='50.0')
     vel_limit              = LaunchConfiguration('velocity_limit_rad_s',    default='3.0')
     action_smooth          = LaunchConfiguration('action_smooth',           default='0.0')
-    ws_pad                 = LaunchConfiguration('ws_pad_m',                default='0.0')
+    ws_pad                 = LaunchConfiguration('ws_pad_m',                default='0.05')
     velocity_scale_enable  = LaunchConfiguration('velocity_scale_enable',   default='false')
     exec_buffer            = LaunchConfiguration('exec_buffer_s',           default='0.5')
     planning_timeout       = LaunchConfiguration('planning_timeout',        default='10.0')
