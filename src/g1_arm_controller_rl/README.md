@@ -1,0 +1,331 @@
+# g1_arm_controller_rl — G1 机械臂 RL 端到端控制包（Isaac 部署链）
+
+> **部署版本**：Isaac RL 新基线（约 iter 49600，云端 50k 训练 best 模型），NX 真机验证通过
+> **默认模型**：`g1d_arm_reach_policy.onnx`（work make 新基线，真机效果好，NX 已部署）
+> **上游来源**：包结构与思路适配自旧 MuJoCo 项目 `~/G1D_Arm_RL_ws/src/g1_arm_controller`，
+> 但**观测/动作/球域契约全部按新 Isaac 训练侧重写**（差异见 §4.4 / deploy_contract 注释）。
+
+## 1. 包概述
+
+`g1_arm_controller_rl` 是宇树 G1-D 人形机器人机械臂的 **RL 端到端控制** 部署包。上层（视觉/任务编排）
+下发一个**三维空间目标位姿**，本包通过训练好的 RL 策略（ONNX）直接输出关节增量并下发真机执行——
+**不依赖 OMPL/IK 传统规划**。应用场景为高速收费站闸机卡片传递的机械臂到位。
+
+> **与旧项目（MuJoCo 训练侧）的本质区别**：本包对接的 RL 策略在 **Isaac Lab** 中训练
+> （GPU 物理引擎，`src/g1d_rl`），观测组拼与球域契约以 `deploy_contract.py` 为**单一定义源**，
+> 训练侧与部署侧共用同一套语义，杜绝「训练/部署口径不一致」。
+
+### 核心能力
+
+1. **RL 端到端到位**：28 维观测（关节角/速度 + 末端位姿四元数 + 目标位姿四元数）→ onnxruntime 推理 → 7 维 Δq → 关节增量累积 → 50Hz 下发
+2. **球域目标过滤**：目标按「以 shoulder_pitch 为心的厚壳球域」校验（ADR 0003），超域目标被安全层忽略
+3. **安全层**：目标工作空间过滤 + 关节硬限幅 + 命令限速（默认 `velocity_limit_rad_s 3.0`，锚定实测增量语义）
+4. **sim/real 双模式**：同一份代码，`robot_mode` 参数切换；本机 sim 冒烟（无 Gz 消费者仅看链路）/ NX 真机走 Unitree SDK2 DDS（需 `-DG1_REAL_ROBOT=ON` 编译）
+
+### 项目位置
+
+| 角色 | 路径 |
+|------|------|
+| 开发机源码 | `~/G1D_Arm_isaac_RL_ws/`（含 Isaac 训练侧 `src/g1d_rl` + 部署包 `src/g1_arm_controller_rl`） |
+| NX 部署目录 | `/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/`（ROS2 Foxy，真机；嵌套工作区） |
+| 默认模型（两机各一份） | `models/g1d_arm_reach_policy.onnx`（+ `models/g1d_arm_reach_policy_deploy_cfg.json`） |
+| 部署契约脚本（同步 NX） | `deploy_contract.py` / `rl_policy_node.py` / `target_publisher.py`（三脚本 + onnx 手动 scp 同步） |
+
+> ⚠️ **两套工作区 source 独立**：主工作区 `~/qs_arm_vision/` 与嵌套工作区 `G1D_Arm_isaac_RL_ws` 各自独立
+> source，包互不可见；launch NX 前必须 source 嵌套工作区的 `install/setup.bash`。
+
+## 2. 架构
+
+**RL 端到端链路**（OMPL 规划已移除）：`rl_policy_node.py`（Python，onnxruntime 推理）订阅目标位姿，
+输出 Δq 2 点**流式轨迹**给 `robot_interface_node`（C++，50Hz，执行中替换 + 软停），后者下发真机。
+`arm_move_action_server` 保留 `/arm_move` Action 兼容接口，内部转发到 RL 链。全部节点在 NX 本地运行。
+
+```
+/arm_move (action) ─→ 转发 ─→ /target_pose (PoseStamped, frame_id=torso_link)
+                                  │
+                                  ▼
+                         ┌───────────────────────────┐
+                         │      rl_policy_node.py     │
+                         │  28 维 obs 组拼 (50Hz)     │
+                         │  onnxruntime 推理 → 7维 Δq  │
+                         │  球域校验 + 限速增量        │
+                         │  发布 2 点流式轨迹           │
+                         └───────────┬───────────────┘
+                                     │ /planned_joint_trajectory_L
+                                     ▼
+                         ┌───────────────────────────┐
+                         │    robot_interface_node    │
+                         │  安全校验→插值→50Hz 下发     │
+                         │  (sim / real: SDK2 DDS)     │
+                         └───────────┬───────────────┘
+                                     │
+                                     ▼
+                                G1-D 真机电机
+```
+
+### 节点清单
+
+| 节点 | executable | 职责 |
+|------|-----------|------|
+| `rl_policy_node` | `rl_policy_node`（Python） | **RL 策略核心**：订阅 `/target_pose` + `/joint_states` + TF，组 28 维 obs，ONNX 推理，发布 `/planned_joint_trajectory_L`（见 §4.1） |
+| `robot_interface_node` | `robot_interface_node`（C++） | 订阅 `/planned_joint_trajectory_L`，安全校验 + 插值到 50Hz，下发真机（DDS）或本机 sim，发布 `/joint_states` |
+| `arm_move_action_server` | `arm_move_action_server`（C++） | `/arm_move` Action 兼容层：goal → 转发 `/target_pose`，轮询判定到位 |
+| `robot_state_publisher` | (标准组件) | URDF + `/joint_states` → TF 树（`torso_link` → 末端） |
+
+## 3. 依赖 / 运行平台
+
+| 项目 | 开发机 | 机器人机载 NX |
+|------|--------|-----------|
+| OS | Ubuntu 22.04 | Ubuntu 20.04 (JetPack) |
+| 架构 | x86_64 | aarch64 (Orin NX) |
+| ROS2 | Humble | Foxy |
+| RMW | CycloneDDS | 同左 |
+| RL 运行时 | onnxruntime（x86） | onnxruntime aarch64 |
+| RL 策略来源 | Isaac Lab 训练（`src/g1d_rl`，GPU） | —（只跑 ONNX 推理） |
+| Unitree SDK2 | — | 必须（`~/unitree_sdk2`） |
+| 编译开关 | 无 | **`-DG1_REAL_ROBOT=ON`**（否则 sim 模式） |
+
+> 训练侧见 `src/g1d_rl/`：Isaac Sim 5.1 + Isaac Lab 0.54 + rsl_rl 5.0.1，Python 3.11，conda `env_isaaclab`。
+
+## 4. 消息接口
+
+### 4.1 话题
+
+| 方向 | 话题 | 类型 | 说明 |
+|------|------|------|------|
+| 订阅 | `/target_pose` | `geometry_msgs/PoseStamped` | **目标位姿**（RL 链主接口），frame_id = `torso_link` |
+| 订阅 | `/joint_states` | `sensor_msgs/JointState` | 当前关节角 + 速度（`robot_interface_node` 发布） |
+| 发布 | `/planned_joint_trajectory_L` | `trajectory_msgs/JointTrajectory` | 策略输出的 2 点流式关节轨迹（当前位→目标位，50Hz） |
+
+> 话题名带 `_L` 分臂后缀（对齐部署链路分臂拓扑）；`deploy_contract.py` 里同时保留通用名
+> `TOPIC_TRAJECTORY`（`/planned_joint_trajectory`）供参考。
+
+### 4.2 Action：`/arm_move`
+
+> RL 链兼容接口：上层发 Action goal（目标位姿）→ server 转发到 `/target_pose` → 轮询判定到位。
+> 已有在途 goal 则 REJECT（不积压）。
+
+```
+# Goal
+geometry_msgs/PoseStamped target_pose
+---
+# Result
+uint8 result_code   # 0=SUCCESS 到位 / 1=规划超时 / 3=执行超时 / 4=失败（沿用传统语义）
+```
+
+```bash
+ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
+  "{target_pose: {header: {frame_id: torso_link}, \
+    pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+    orientation: {x: 0.0, y: 0.0, z: -0.707, w: 0.707}}}}"
+```
+
+### 4.3 目标位姿坐标系约定（`/target_pose` 必读）
+
+`frame_id` **必须为 `torso_link`**。手刹臂锚定正立（fix-base），torso 系 ≈ 世界系差。
+
+- **X**：机器人前方（伸手递卡方向）
+- **Y**：机器人左侧（左手侧为正）
+- **Z**：机器人上方
+
+**朝向四元数**：下发完整四元数（`w,x,y,z`），策略自主处理夹爪开合方向（roll），无需部署侧反解水平角。
+
+**常用朝向前**：`orientation = (x=0, y=0, z=-0.707, w=0.707)`（手指朝前，q_base）。
+
+### 4.4 目标范围与到位标准（ADR 0003 球域，必读）
+
+> 目标**不在球域内会被 `rl_policy_node` 安全层忽略**（机械臂不动）。球域 = 以 **shoulder_pitch 关节**
+> 为心（torso 系 `(0.0039563, 0.10022, 0.24778)`）的**厚壳**，三约束：半径 + 仰角 + 方位角。
+> `ws_pad_m` 把球域**外扩**（默认 0.05 → 半径 [0.11,0.37]→[0.06,0.42]；角度边界按 pad/r 换算，内半径同缩）。
+
+| 约束 | 默认值（rad 对应角度） | 说明 |
+|------|----------------------|------|
+| 半径 r | **0.11 ~ 0.37**（m） | 距肩心距离；default 外扩后 0.06~0.42 |
+| 仰角 elev | **-60° ~ +60°** | 相对水平面俯仰 |
+| 方位角 az | **-30° ~ +100°** | 左前半球 |
+
+> 真机侧三方共用**同一只球**（训练目标采样球 = 部署球域过滤 = 球域契约脚本），
+> 详见 `deploy_contract.py` 注释。`ws_pad_m` 语义易误解：外扩包含**角度边界按 pad/r 换算**，非仅半径。
+
+**到位标准**（训练门控口径）：
+
+| 指标 | 阈值 |
+|------|------|
+| 位置误差 | **< 3 cm** |
+| 姿态误差 | **< 5°**（四元数最短旋转角） |
+
+## 5. 可配置参数（`real_robot.launch.py`）
+
+| 参数 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `arm_side` | string | `left` | 手臂侧 `left`/`right`（策略按左臂训练） |
+| `robot_mode` | string | `real` | `real`（NX 真机，需 `-DG1_REAL_ROBOT=ON` 编译）/ `sim`（本机冒烟） |
+| `control_rate` | double | `50.0` | 控制循环频率（Hz） |
+| `velocity_limit_rad_s` | double | `3.0` | 命令限速（rad/s）。⚠️ 锚定实测增量语义下 v_lim·dt=伺服最大跟踪误差=力矩上限（kp×值）：3.0→肩 12 N·m 才抬得起臂；老项目 1.2 是积分器语义，**不适用本链**。0=关=纯训练语义（每拍增量仍有 `DQ_MAX·\|act\|` 兜底）。2026-08-26 真机实证 |
+| `ws_pad_m` | double | `0.05` | 球域外扩（m）。真机实测扩展工作区验证通过后固化为默认（08-29） |
+| `action_smooth` | double | `0.0` | 部署侧动作 EMA 低通 α（0=关默认；08-13 实证治不了到位发散，只平滑小颤振，且加相位滞后。如需二次平滑 0.7~0.9） |
+| `velocity_scale_enable` | bool | `false` | 低速测试：超速轨迹等比缩放而非拒绝 |
+| `model_path` | string | 自动探测 | RL 策略 ONNX 路径（自动探测 开发机/NX 两处路径，可取到的那份；可 `:=` 覆盖） |
+| `exec_buffer_s` | double | `0.5` | Action 到位缓冲时间（s） |
+| `planning_timeout` | double | `10.0` | 兼容旧 launch 参数（RL 部署不用） |
+
+## 6. 部署到 NX
+
+```bash
+# ① 开发机编译（真机开关 ON）
+cd ~/G1D_Arm_isaac_RL_ws
+colcon build --packages-select g1_arm_controller_rl --cmake-args -DG1_REAL_ROBOT=ON
+
+# ② 同步部署物（手动 scp：onnx + 契约三脚本 + C++ 源码重编译 + launch rebuild）
+#    —— 换模型 = 换 onnx + 同步契约脚本，链路代码零改动；
+#    —— 改 src 部署侧代码后必须同步到 NX
+scp models/g1d_arm_reach_policy.onnx g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/models/
+scp src/g1_arm_controller_rl/scripts/{deploy_contract,rl_policy_node,target_publisher}.py \
+    g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/g1_arm_controller_rl/scripts/
+#    （C++ rebuild + install/ 同步同样 scp/rsync）
+```
+
+> ⚠️ **换模型必查机器人侧脚本版本**（08-29 坑）：NX 侧脚本可能是旧版盒采样契约，
+> 须 MD5 校验三脚本 + onnx。
+
+## 7. 完整工作流
+
+### 7.1 NX 真机（生产部署，主交付场景）
+
+```bash
+# ── NX 端 ──
+ssh g1-robot
+# 激活 RL 环境（domain 1 + Foxy + SDK + onnxruntime + NX install）
+source ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/install/setup.bash
+conda deactivate                       # 防 conda base py3.13 抢 python3
+
+# 启动 RL 真机控制栈
+ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=real
+```
+
+### 7.2 初始化流程（外部调用必读）
+
+> ⚠️ **上电后先发一次 home/准备位目标，再下发实际工作目标。**
+
+机器人上电后手臂处于**自然下垂**位（奇异构型）。直接下发远目标会让 RL 策略从极端起点追赶，轨迹质量差。
+
+```bash
+# ① 启动真机控制栈（见 7.1）
+
+# ② 初始化：先到工作空间中心/准备位（手指朝前，安全高度）
+ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: torso_link}, \
+   pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   orientation: {x: 0.0, y: 0.0, z: -0.707, w: 0.707}}}"
+
+# ③ 观察手臂到位（位置<3cm 且 姿态<5°）后，再下发实际工作目标
+```
+
+### 7.3 调用示例（发目标）
+
+```bash
+# ① 启动真机控制栈（见 7.1）
+# ② 直接发目标位姿（RL 链主接口）
+ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: torso_link}, \
+   pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   orientation: {x: 0.0, y: 0.0, z: -0.707, w: 0.707}}}"
+# ③ 或走 Action 兼容接口（需等到位返回）
+ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
+  "{target_pose: {header: {frame_id: torso_link}, \
+   pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   orientation: {x: 0.0, y: 0.0, z: -0.707, w: 0.707}}}}"
+```
+
+### 7.4 调用协议（上层必读）
+
+> ⚠️ **RL 部署是「单目标到位」原子模型，流式 2 点轨迹，不是高频伺服多目标积压。** 上层必须**等上一个目标到位后再发下一个**。
+
+- **单臂串行**：同一臂上一次到位完成前不要发新目标（Action 在途 goal 会被 REJECT）
+- **到位判定**：观测 `/joint_states` 计算末端位姿与目标误差；位置<3cm 且 姿态<5° 视为到位
+- **连续目标**：每次新目标下发，`rl_policy_node` 会把积分累积基准重置到当前真机位再追赶（`on_target_pose`），无需人工干预
+- **流式语义**：rl_policy 每帧 2 点替换、robot 逐点消费（同为 50Hz），`robot_interface_node` 在流式替换时跳过 p0（机器人已在彼处）直接从 p1 下发
+
+## 8. 交付验证
+
+### 8.1 仿真侧（训练门控口径，开发机 Isaac 侧）
+
+| 指标 | 达标值 | 交付实测 |
+|------|--------|---------|
+| 到位率（eval 基线） | ≥90% | **90.9%**（208 episodes，云端 50k 训练 best 模型） |
+| mean 位置误差 | 容差 3cm | 4.34cm（有提升空间） |
+| mean 姿态误差 | 容差 5° | 9.05° |
+| 到位步数 | — | 11.2 步 |
+
+### 8.2 真机侧（用户实机确认）
+
+- 新基线 ONNX（iter 49600）**真机部署验证通过、效果好**（球域内目标 Accepted 正常，Arm 平滑趋近目标）
+- NX 端模型 + 契约三脚本已部署就位（MD5 校验通过）
+- 工作区外扩 `ws_pad_m 0→0.05` 真机实测验证通过后固化为启动默认
+
+### 8.3 已知问题（🔴 待处理）
+
+- **偶发震颤 + "complete+hold"**：rl_policy（50Hz 发布）与 robot_interface（50Hz 消费）两 timer 未锁步，
+  complete 窗口存在目标跳变。已试「complete 后发实测位 + 300ms 超时 hold」方案，用户验证仍震，**未解决**，
+  待后续方案（候选：让 robot 消费慢于发布 / 整段替换无 hold 间隙 / 排查 obs 偶发毛刺）。
+
+## 9. 注意事项
+
+1. **frame_id 必须为 `torso_link`**
+2. **必须发送完整四元数**，无自动朝向兜底
+3. **先初始化 home/准备位**再下发工作目标（见 7.2），避免下垂奇异起点
+4. **单臂串行调用**，等到位再发下一个（见 7.4）
+5. **目标须在球域内**（见 4.4），超域被安全层忽略；`ws_pad_m` 外扩会同时放宽半径与角度边界
+6. **RMW 必须 CycloneDDS**；NX 必须 source 嵌套工作区 install + onnxruntime/SDK2 库路径
+7. **真机需 `-DG1_REAL_ROBOT=ON` 编译**，否则 sim 模式无 DDS 下发
+8. **`velocity_limit_rad_s` 语义与旧项目不同**（锚定实测增量），默认 3.0 才提得起臂
+9. **conda base py3.13 会抢 python3**：launch 内 rl_policy 已绝对路径免疫，手动跑 target_publisher 需 `conda deactivate`
+
+## 10. 常见问题排查
+
+| 现象 | 排查 | 根因/处理 |
+|------|------|------|
+| 发目标无反应 | `ros2 topic info /target_pose` | 话题名错 / 节点挂 / DDS 域不一致 |
+| 机械臂不动且告警"超出球域" | 检查目标半径/角度 | 目标不在球域内，安全层忽略；调回范围内（见 4.4） |
+| action 卡 Waiting | `echo $ROS_DOMAIN_ID` 对比 | DDS 域不匹配 |
+| 上电后发远目标动作怪异 | 检查是否先初始化 home 位 | 下垂奇异起点；先发 7.2 的准备位 |
+| 到位后抖动 / 偶发震颤 | 观察 `/joint_states` | 见 §8.3 已知问题（未解决）；可试手动发实测位目标保持 |
+| launch 报 `Package 'g1_arm_controller_rl' not found` | 看 source 路径 | source 了主工作区，包装在嵌套工作区；改 source 嵌套 install |
+| 手动跑脚本报 `rclpy._rclpy` 找不到 | `conda deactivate` | conda base py3.13 抢 python3 |
+
+## 11. 包目录结构
+
+```
+src/g1_arm_controller_rl/
+├── CMakeLists.txt                 # 含 G1_REAL_ROBOT 真机编译开关
+├── action/ArmMove.action          # /arm_move Action 定义
+├── config/joint_limits.yaml       # 关节软限位安全层
+├── include/.../robot_interface_node.hpp  # 执行接口头文件
+├── launch/real_robot.launch.py    # NX 真机启动（RSP+robot_interface+arm_move+rl_policy）
+├── meshes/                        # G1-D 全机构 URDF 引用 mesh
+├── scripts/
+│   ├── deploy_contract.py         # ⭐ 契约单一定义源：球域/obs/话题/到位
+│   ├── rl_policy_node.py          # RL 推理节点（onnxruntime，50Hz）
+│   └── target_publisher.py        # 目标下发调试工具
+└── urdf/g1_d.urdf                 # 机器人描述
+```
+
+## 12. 关键数字速查
+
+| 项目 | 值 |
+|------|-----|
+| 策略观测维度 | 28（q_norm 7 + dq 7 + ee_pos_torso 3 + ee_quat 4 + goal_pos 3 + goal_quat 4） |
+| 策略动作维度 | 7（Δq 位置增量） |
+| 控制频率 | 50 Hz |
+| 命令限速默认 | 3.0 rad/s（锚定实测增量语义） |
+| 球域外扩默认 | `ws_pad_m` 0.05 |
+| 到位标准 | 位置 < 3 cm 且 姿态 < 5° |
+| 目标球域 | 半径 0.11~0.37m × 仰角 ±60° × 方位角 (-30°,+100°)，心=shoulder_pitch torso 位（外扩后半径 0.06~0.42） |
+| 控制关节 | 左臂 7 关节（shoulder_pitch/roll/yaw, elbow, wrist_roll/pitch/yaw） |
+| 默认模型 | `g1d_arm_reach_policy.onnx`（Isaac 新基线） |
+| 交付边界 | 单目标到位 ✅ / 高频连续跟踪 ❌ |
+
+---
+
+*开发背景、RL 决策与训练细节见仓库根 `CLAUDE.md`（静态基线）+ `PROGRESS.md`（进度日志）+ `docs/`（ADR / 术语表）。*
+*训练侧重构与部署物产出见 `src/g1d_rl/`（Isaac Lab 训练 + policy_export 导出）。*
