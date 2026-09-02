@@ -266,15 +266,18 @@ cd external/unitree_rl_lab && ./unitree_rl_lab.sh -i   # 安装框架（如需�
 
 ### 4.2 Action：`/arm_move`
 
-> RL 链兼容接口：上层发 Action goal（目标位姿）→ server 转发到 `/target_pose` → 轮询判定到位。
+> RL 链兼容接口：上层发 Action goal（目标位姿）→ server 转发到 `/target_pose` → 轮询判定完成。
 > 已有在途 goal 则 REJECT（不积压）。
+> **09-02 已真机跑通**（`/arm_move`，`g1_arm_controller_rl/action/ArmMove`）。
+> ⚠️ 到位判定 = **时间窗**（见 §8.3）：收到首帧轨迹 ≈0.5s 即返回，非真实位姿到位——上层若需
+> 「真到位」语义需等修到位判定。
 
 ```
 # Goal
 geometry_msgs/PoseStamped target_pose
 ---
 # Result
-uint8 result_code   # 0=SUCCESS 到位 / 1=规划超时 / 3=执行超时 / 4=失败（沿用传统语义）
+uint8 result_code   # 0=SUCCESS / 1=规划超时 / 2=取消（当前实现，见 action/*.action）
 ```
 
 ```bash
@@ -429,9 +432,15 @@ ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
 
 ### 8.3 已知问题（🔴 待处理）
 
-- **偶发震颤 + "complete+hold"**：rl_policy（50Hz 发布）与 robot_interface（50Hz 消费）两 timer 未锁步，
-  complete 窗口存在目标跳变。已试「complete 后发实测位 + 300ms 超时 hold」方案，用户验证仍震，**未解决**，
-  待后续方案（候选：让 robot 消费慢于发布 / 整段替换无 hold 间隙 / 排查 obs 偶发毛刺）。
+- **偶发震颤 + "complete+hold"（04-09-02 改判）**：曾试「complete 后发实测位 + 300ms 超时 hold」致**渐强不收敛**自激振荡。
+  09-02 **已回退为常量持位版**（`hold_positions_ = 轨迹末点常量`，不追实测）并部署 NX（`latest_measured_q_`=0 验证）。
+  参考项目（无震颤）对比：其为「积分器 q_target + 到位冻结 target_freeze_enable + 命令锚定绝对值(恢复刚性)」，
+  本项目为「实测位锚定 + 无冻结」→ 震颤根治方向 = **策略侧到位冻结**（`target_freeze`，RL 侧冻结 q_cmd 给伺服恒定目标）。
+  🔴 **待办**：先验证常量持位是否回到「少量偶发、不渐强」；若仍震再上策略侧到位冻结。
+- **action 到位判定不准确（09-02 新增）**：`/arm_move` 的「到位」目前是**时间窗**判定——收到首帧 `/planned_joint_trajectory_L`
+  后约 0.5s（traj_Dur 0.02 + exec_buffer 0.5）即 `result=0`，**不校验末端是否真到 3cm/5°**（假成功）。
+  文件头注释声称「真实位姿 2cm+5° 检测」但未实现。🔴 待办：在 action server 订阅 `/joint_states` + TF 算末端 vs 目标
+  误差（pos<3cm && orient<5°，对齐训练/eval 口径）再判到位。
 
 ## 9. 注意事项
 
