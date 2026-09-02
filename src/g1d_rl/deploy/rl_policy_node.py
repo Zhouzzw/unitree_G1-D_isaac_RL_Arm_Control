@@ -23,7 +23,7 @@
 用法（机器人侧 NX，ROS2 环境）:
     ros2 run 需要 python 包；台架直接跑亦可:
     python3 rl_policy_node.py --ros-args -p model_path:=/path/to/policy.onnx \
-        -p velocity_limit_rad_s:=1.2
+        -p velocity_limit_rad_s:=3.0
 依赖: rclpy, tf2_ros, numpy, onnxruntime（无 torch/SB3 依赖）
 """
 import os
@@ -45,10 +45,13 @@ class Rl_Policy_Node:
     """RL 策略执行节点（组合 rclpy.Node，50Hz 控制循环）。"""
 
     def __init__(self, node, model_path, control_rate=50.0,
-                 velocity_limit_rad_s=1.2, action_smooth=0.0, ws_pad_m=0.05):
+                 velocity_limit_rad_s=3.0, action_smooth=0.0, ws_pad_m=0.05):
         self._node = node
         self._dq_max = dc.DQ_MAX
-        self._v_lim = velocity_limit_rad_s   # 命令限速 rad/s（安全层，0=不限）
+        self._v_lim = velocity_limit_rad_s   # 命令限速 rad/s（安全层，0=不限）。
+        # ⚠️ 锚定实测增量语义下 v_lim·dt = 伺服最大跟踪误差 → kp×该值 = 可用力矩：
+        # 1.2 时肩只有 200×0.024=4.8 N·m < 重力矩 8~13 N·m → 臂抬不起来（2026-08-26
+        # 真机实证）。3.0→12 N·m 实测够用；0=纯训练语义（DQ_MAX·|act| 兜底）
         self._alpha = action_smooth          # 动作 EMA 系数（0=关）
         self._ws_pad = ws_pad_m              # 工作空间球域放宽量 m
 
@@ -230,7 +233,7 @@ def main():
     # ROS 参数优先（ros2 run -p model_path:=...），--model 兜底
     node.declare_parameter("model_path", args.model or "")
     node.declare_parameter("control_rate", 50.0)
-    node.declare_parameter("velocity_limit_rad_s", 1.2)
+    node.declare_parameter("velocity_limit_rad_s", 3.0)
     node.declare_parameter("action_smooth", 0.0)
     node.declare_parameter("ws_pad_m", 0.05)
     model_path = node.get_parameter("model_path").value
