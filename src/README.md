@@ -1,4 +1,168 @@
-# g1_arm_controller_rl — G1 机械臂 RL 端到端控制包（Isaac 部署链）
+# G1D 机械臂 Isaac RL 工作空间 — 总览 + 部署包文档
+
+> 本 README 合并两部分：**上篇 · 工作空间总览**（训练/评估/云端/环境，交付口径） + **下篇 · g1_arm_controller_rl 部署包**（NX 真机部署 + 测试链路）。
+> 术语/决策/ADR 与训练细节见 `docs/`；进度日志见 `PROGRESS.md`；静态基线见根 `CLAUDE.md`。
+
+---
+
+## 上篇 · 工作空间总览
+
+
+> **交付定位**：基于 **Isaac Lab / Isaac Sim** 的 G1-D 单臂 reaching RL 训练 + 部署一体化工作空间。
+> 训练侧产出端到端到位策略（90.9% 到位率达标），经 `policy_export` 导出 ONNX，由部署链
+> `g1_arm_controller_rl` 上 NX 真机直接控制机械臂——**不依赖 OMPL/IK 传统规划**。
+> 应用场景：高速收费站闸机卡片传递的机械臂到位。
+
+---
+
+## 1. 能力总览
+
+| 能力 | 状态 | 说明 |
+|------|:---:|------|
+| **Isaac Lab 训练** | ✅ | 任务 `G1DArm-Reach`（单臂 reach 到位），rsl_rl PPO，GPU 物理引擎 |
+| **到位达标** | ✅ | eval 首位到位率 **90.9% ≥90% 验收线**（云端 50k 训练 best 模型） |
+| **真机部署** | ✅ | best 模型 ONNX 上 NX 真机验证通过、效果好；工作区外扩 `ws_pad_m 0.05` 固化 |
+| **课程 + 域随机化** | ✅ | ADR 0004：步数驱动 5 阶段课程 + DR 全家桶 |
+| **best 判据改造** | 🔴 待实现 | ADR 0005：训练中每 500 iter 跑 eval，eval reward 新高才存 best |
+| 高频连续跟踪 | ❌ | 单目标到位原子模型，非高频伺服（见部署包 §7.4） |
+
+## 2. 技术栈
+
+| 项 | 值 |
+|----|-----|
+| 物理引擎 | Isaac Sim 5.1.0.0 / Isaac Lab 0.54.4（GPU） |
+| RL 学习 | rsl_rl 5.0.1（PPO） via Isaac Lab |
+| Python | 3.11（conda `env_isaaclab`） |
+| GPU | RTX 4060 Ti 8GB（本地）/ RTX 4090 24GB（云端算力自由平台） |
+| 参考框架 | [unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab)（`external/`） |
+
+## 3. 快速开始
+
+```bash
+# ① 激活环境
+conda activate env_isaaclab
+
+# ② 列出可用任务
+bash scripts/train.sh --list
+
+# ③ 训练（headless；本地 8GB 显存 num_envs 按显存调整，512 稳妥）
+bash scripts/train.sh --task G1DArm-Reach --num_envs 512 --max_iterations 50000
+
+# ④ 评估 / 回放（勿与训练并发，双 Kit 抢内存会卡）
+bash scripts/play.sh --headless --num_episodes 200          # 达标评估（成功率先行）
+python src/g1d_rl/eval/eval_reach.py --task G1DArm-Reach --num_episodes 200   # 详细 eval（到位率/误差分箱，Play 版口径，默认读最新 checkpoint）
+
+# ⑤ GUI 可视化（内存看门狗，本机 15.6G RAM 紧张）
+bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs 2 --num_episodes 4
+```
+
+## 4. 任务与策略（G1DArm-Reach）
+
+- **观测**：28 维 = 关节角归一化 7 + 关节速度 7 + 末端位姿 torso 系 3 + 末端四元数 4 + 目标位置 3 + 目标四元数 4
+- **动作**：7 维 Δq（关节位置增量），控制周期 `sim.dt 0.005 × decimation 4 = 0.02s`（50Hz）
+- **奖励**：`reach_pos_l2`（主）+ `action_l2`（w -0.01）+ `action_rate_l2`（w -0.6）+ `success_bonus`（w +2）+ near_bonus + 路径惩罚
+- **目标球域**（ADR 0003）：以 shoulder_pitch 为心（torso 系 `(0.0039563,0.10022,0.24778)`）厚壳，半径 0.11~0.37m × 仰角 ±60° × 方位角 (-30°,+100°)；同球=训练采样=部署过滤=契约脚本
+- **课程/DR**（ADR 0004）：步数驱动 5 阶段课程（静态→±2cm→±5cm→±15cm+push→全范围+push）+ 延迟/质量/PD 增益/摩擦/push 域随机化；Play 版旁路（eval 口径可复现）
+
+## 5. 训练→部署链路
+
+```
+src/g1d_rl/train/train.py  ──训练──▶  models/*.pt (best)
+                                       │  ADR 0005: 训练中每500 iter Play eval 判 best (待实现)
+                                       ▼
+src/g1d_rl/deploy/policy_export.py ──导出──▶  models/g1d_arm_reach_policy.onnx (+deploy_cfg.json)
+                                       │  PyTorch 一致性 ~5e-05
+                                       ▼
+src/g1_arm_controller_rl ──部署──▶  NX 真机（onnx + 部署契约三脚本 scp 同步）
+   scripts/deploy_contract.py  ─ 契约单一定义源（球域/obs/话题）
+   scripts/rl_policy_node.py   ─ onnxruntime 推理 50Hz
+   scripts/target_publisher.py ─ 目标下发调试
+```
+
+> ⚠️ **换模型 = 换 onnx + 同步部署契约三脚本**（NX 侧脚本版本易旧，须 MD5 校验），链路代码零改动。
+> NX 部署细节见 `src/g1_arm_controller_rl/README.md`。
+
+## 6. 云端 4090 训练（算力自由平台，可选高速路线）
+
+本地 4060 Ti 8GB 只能 ~512 envs；云端 4090 24GB 可上 **2048 envs**，训练快 3~5 倍（实测 4096 envs 显存仅 4GB，瓶颈在物理管线）。
+
+```bash
+# 打包 → 上传 → 初始化（自动打补丁+装包+冒烟）→ 训练
+# 手册 docs/cloud_4090_deploy.md，踩坑实录 docs/cloud_4090_pitfalls.md
+bash scripts/init_cloud.sh
+nohup python src/g1d_rl/train/train.py --headless --task G1DArm-Reach \
+  --num_envs 2048 --max_iterations 50000 > train_50k.log 2>&1 &
+```
+
+> ⚠️ **必须 `bash scripts/apply_cloud_patch.sh`**：pip 版 IsaacLab 2.3.2 与本地 git main 有 3 处 rsl_rl 配置 API 差异；
+> 无 `isaaclab.sh`，直接 `python train.py --headless`；云端 rsl_rl 需 `pip install "rsl-rl-lib==5.0.1"`。
+
+## 7. 关键数字速查
+
+| 项目 | 值 |
+|------|-----|
+| 观测 / 动作维度 | 28 / 7（Δq） |
+| 控制频率 | 50 Hz |
+| eval 到位率 | **90.9%**（208 episodes，≥90% 验收线 ✅） |
+| mean 位置 / 姿态误差 | 4.34 cm（容差3）/ 9.05°（容差5） |
+| 到位步数 | 11.2 步 |
+| best 判据 | 🔴 ADR 0005 待实现（现为训练 reward 均值） |
+| 训练配置 | PPO：lr 1e-3，5 epochs×4 mini-batch，50k iter，save 100 |
+| 部署命令限速 | 3.0 rad/s（锚定实测增量语义，见部署包 README） |
+
+## 8. 目录结构
+
+```
+G1D_Arm_isaac_RL_ws/
+├── README.md                # 本交付文档（工作空间总览）
+├── CLAUDE.md                # 开发期静态基线（架构/参数/决策规则）
+├── PROGRESS.md              # 进度日志 + 快照（不入 git）
+├── docs/                    # 低频查阅型文档（ADR / 术语表 / 踩坑实录）
+│   ├── adr/                 # 架构决策记录（0003 球域 / 0004 课程DR / 0005 best）
+│   └── cloud_4090_pitfalls.md  # 云端训练踩坑
+├── src/
+│   ├── g1d_rl/              # ⭐ Isaac Lab 训练包（可 pip -e install）
+│   │   ├── assets/robots/g1d/   # G1D 单臂 URDF/USD 资产
+│   │   ├── tasks/manipulation/  # 任务注册 + mdp(obs/reward) + agents(PPO cfg)
+│   │   ├── train/           # train.py（rsl_rl，best 落盘）
+│   │   ├── eval/            # eval_reach.py / calibrate_workspace.py
+│   │   ├── deploy/          # policy_export + 部署契约/推理/对表测试
+│   │   └── utils/
+│   └── g1_arm_controller_rl/  # 部署包（ROS2，NX 真机）→ 见其 README
+├── config/  models/  scripts/  logs/   # 配置 / 策略产物 / 便捷脚本 / 训练日志
+└── external/unitree_rl_lab/   # 参考仓库（克隆，不入库）
+```
+
+## 9. 环境与安装要点
+
+已装毕（2026-08-21）：`env_isaaclab`（Py3.11）+ Isaac Sim 5.1.0.0 + IsaacLab 0.54.4 + rsl_rl 5.0.1。
+全量配置过程 + 坑见 [docs/isaac_env_config_note.md](docs/isaac_env_config_note.md)。
+
+```bash
+conda activate env_isaaclab
+pip install -e src        # 安装 g1d_rl 训练包（打包定义 src/setup.py）
+cd external/unitree_rl_lab && ./unitree_rl_lab.sh -i   # 安装框架（如需重装）
+```
+
+## 10. 注意事项
+
+1. **本地 8GB 显存**：num_envs 按显存调整（冒烟 128 / 常用 512，勿贪大）
+2. **评估勿与训练并发**：双 Isaac Kit 抢内存会卡死（本机 15.6G RAM），等等训练完单跑
+3. **GUI 可视化套内存看门狗** `gui_guard.sh`（Kit GUI 曾抖死整机）
+4. **ADR 0005 未实现**：best 判据现仍为训练 reward 均值，实现前勿当最终 best 用
+5. **`agent_cfg.resume` 默认 True 是续训临时值**，下轮从头训练前改回 False
+6. **开发背景只维护 CLAUDE.md / PROGRESS.md**，缺失信息以这两个为准
+
+---
+
+*训练/决策演进细节：`CLAUDE.md`（静态基线）+ `PROGRESS.md`（快照日志）+ `docs/`（ADR + 术语表 + 踩坑实录）。*
+*部署包（NX 真机）专项文档见 `src/g1_arm_controller_rl/README.md`。*
+
+
+---
+
+## 下篇 · g1_arm_controller_rl 部署包
+
 
 > **部署版本**：Isaac RL 新基线（约 iter 49600，云端 50k 训练 best 模型），NX 真机验证通过
 > **默认模型**：`g1d_arm_reach_policy.onnx`（work make 新基线，真机效果好，NX 已部署）
@@ -324,6 +488,106 @@ src/g1_arm_controller_rl/
 | 控制关节 | 左臂 7 关节（shoulder_pitch/roll/yaw, elbow, wrist_roll/pitch/yaw） |
 | 默认模型 | `g1d_arm_reach_policy.onnx`（Isaac 新基线） |
 | 交付边界 | 单目标到位 ✅ / 高频连续跟踪 ❌ |
+
+## 13. 真机测试链路速查（完整）
+
+> 部署/测试：**代码改到 NX 后必须先同步源码 + `colcon build -DG1_REAL_ROBOT=ON` 重建 install**，
+> 否则跑的是旧二进制。本次已验证 rebuild 产物：`latest_measured_q_` 符号=0（常量持位版）。
+
+### 13.1 前置：源码同步 + 重建（NX 已在线 `g1-robot`）
+
+```bash
+# ① 开发机：本次只改了 C++，同步两份源文件到 NX 嵌套工作区
+R=/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/g1_arm_controller_rl
+scp src/g1_arm_controller_rl/src/robot_interface_node.cpp        g1-robot:$R/src/robot_interface_node.cpp
+scp src/g1_arm_controller_rl/include/g1_arm_controller_rl/robot_interface_node.hpp \
+    g1-robot:$R/include/g1_arm_controller_rl/robot_interface_node.hpp
+
+# ② NX：重建（仅编译，不动臂）
+ssh g1-robot "cd ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws &&
+  source /opt/ros/foxy/setup.bash &&
+  colcon build --packages-select g1_arm_controller_rl --cmake-args -DG1_REAL_ROBOT=ON"
+```
+
+> `g1_arm_controller_rl` 的构建目标是**嵌套工作区** `~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/`
+> （非主工作区 `~/qs_arm_vision/`）。NJ 主工作区另有 `g1_d_arm_controller` 现役栈，互不干扰，勿混。
+
+### 13.2 NX 环境 + 启动栈
+
+```bash
+ssh g1-robot
+source ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/install/setup.bash   # 嵌套 ws install
+conda deactivate                                                     # 防 conda base py3.13 抢 python3
+ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=real
+```
+
+### 13.3 验证链路起来（另开 NX 终端）
+
+```bash
+ros2 node list          # 应有 robot_interface_node / rl_policy_node / arm_move_action_server / robot_state_publisher
+ros2 topic hz /joint_states   # ~50Hz
+```
+
+### 13.4 控制命令
+
+```bash
+# 方式A：topic 直发目标（无到位反馈，适合单发/测试）
+ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: torso_link}, \
+   pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   orientation: {x: 0.0, y: 0.0, z: -0.707, w: 0.707}}}"
+
+# 方式B：Action 控制（等到位返回 result_code；0=到位 / 1=规划超时 / 2=取消）
+ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
+  "{target_pose: {header: {frame_id: torso_link}, \
+   pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   orientation: {x: 0.0, y: 0.0, z: -0.707, w: 0.707}}}}"
+```
+
+> **动作语义**：`target_pose` 的 position 是 torso 系偏移，orientation 是末端（`left_wrist_yaw_link`）
+> 四元数（w>0）。X=前方 / Y=左（左臂为正）/ Z=上方。
+
+### 13.5 朝向四元数备忘
+
+| 朝向 | 四元数 `(w,x,y,z)` |
+|------|-------------------|
+| **朝前**（默认工作） | `w=1, x=0, y=0, z=0`（单位四元数） |
+| 绕 Z 右转 90°（朝右） | `w=0.707, x=0, y=0, z=-0.707`（Rz(−90°)） |
+
+> ⚠️ 实测校正（09-02）：文档旧声称 `(z=-0.707,w=0.707)` 为「朝前」，实机验证该值为**朝右**；
+> **朝前 = 单位四元数**。测试/交付默认用单位四元数。首次真机移动先下靠内安全点小步确认朝向。
+
+### 13.6 震颤观测（持位稳定性专项，异常排查用）
+
+> 背景：异常链路曾出现「拉起后 ~5 分钟渐强、不收敛、2~3Hz 自激振荡」。已回退化归**常量持位版**
+> （`hold_positions_ = 轨迹末点常量`，不追实测位）后应回到「有界偶发或不震」。此节为验收该修复。
+
+```bash
+# ① 先到准备位
+ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: torso_link}, pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}"
+
+# ② 下发高抬臂目标（肩负载大，更容易诱发持位振荡）
+ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: torso_link}, pose: {position: {x: 0.30, y: 0.10, z: 0.33}, \
+   orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}"
+
+# ③ 记录关节态 + 命令（后台写文件，保持 5 分钟以上，然后 Ctrl-C 停止记录）
+ros2 topic echo /joint_states > /tmp/joint_log.txt &
+ros2 topic echo /planned_joint_trajectory_L > /tmp/cmd_log.txt &
+
+# ④ 判定：观察肩关节位置是否随时间「渐强、不收敛」。
+#    期望 = 平稳小幅或有界偶发；若仍渐强即未根治，转策略侧到位冻结方向。
+```
+
+### 13.7 停止 / 安全
+
+```bash
+# 软停（缓降到 hang + 失能，~4s）：程序化触发 或 launch 终端 Ctrl-C
+ros2 service call /soft_stop std_srvs/srv/SetBool "{data: true}"
+# 注意：Ctrl-C 别连按两次（第二次强制退出跳过软停）
+```
 
 ---
 
