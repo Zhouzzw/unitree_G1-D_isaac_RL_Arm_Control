@@ -192,15 +192,6 @@ G1D_Arm_isaac_RL_ws/
 
 ---
 
-## 开发规范
-
-- **语言**：训练/部署 Python（isort/black + flake8，对齐 unitree_rl_lab）；执行层 C++（ROS2，OOP）
-- **文档**：CLAUDE.md 管「不变的规则」，PROGRESS.md 管「变化的状态」，功能包 README 为接口单一数据源
-- **提交**：小改动直提 master，大改动走 `feature/*` / `fix/*`，合入 `--no-ff`；合入 master + push 需确认
-- **GitHub 风格**：commit message 仅体现用户本人，不加 AI 共同作者署名
-
----
-
 ## 文档导航
 
 | 文档 | 内容 |
