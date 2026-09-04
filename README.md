@@ -1,0 +1,224 @@
+# 宇树 G1-D 机械臂 Isaac RL 到位控制
+
+[![RL](https://img.shields.io/badge/RL-Isaac%20Lab%20%2F%20rsl_rl-blue)](https://isaac-sim.github.io/IsaacLab/)
+[![Python](https://img.shields.io/badge/Python-3.11-green)](https://www.python.org/)
+[![Policy](https://img.shields.io/badge/Policy-ONNX%20%E2%86%92%20%E6%8E%A8%E7%90%86-orange)]()
+[![Hardware](https://img.shields.io/badge/Hardware-Unitree%20G1--D-red)](https://www.unitree.com/)
+[![Application](https://img.shields.io/badge/Application-%E9%AB%98%E9%80%9F%E6%94%B6%E8%B4%B9%E7%AB%99%E9%97%B8%E6%9C%BA%E2%80%94%E9%80%92%E5%8D%A1-teal)]()
+
+宇树 G1-D 人形机器人机械臂 **端到端强化学习到位控制** 工程：在 Isaac Lab 中用 rsl_rl PPO 训练 reaching 策略（GPU 物理引擎），导出 ONNX 后部署到机载 NX 真机，策略**直接输出关节增量**控制机械臂到位——**不依赖 OMPL / IK 传统运动规划**。应用于高速收费站闸机场景——机器人完成闸机卡片与车内用户的传递与拿取。
+
+> 🚨 **与参考项目 [unitree_G1-D_tesseract_Arm_Control](https://github.com/.../G1_D_Arm_tesseract_ws) 的核心区别**：参考项目走「Tesseract IK + OMPL 规划」传统路线、TCP 参考点在**夹爪基座** `left_dex1_1_base_link`；本项目走 **RL 端到端**、末端参考点为**腕部** `left_wrist_yaw_link`，目标位姿坐标系与朝向约定**完全不同，勿混用**（详见下文「通信接口摘要」）。
+
+---
+
+## 最近里程碑
+
+- **【2026-09-02】** 常量持位回退 + `/arm_move` Action 兼容接口真机跑通 —— 震颤自激修复回退到常量持位版并部署 NX；`/arm_move` action 真机可用（到位判定有待修，见「已知问题」）
+- **【2026-08-29】** 新基线模型 NX 真机部署验证通过 —— 云端 50k 训练 best 模型（iter 49600）导出 ONNX 上真机验证**效果好**；部署物四件套（onnx + 球域契约三脚本）MD5 全校验
+- **【2026-08-29】** 云端 50k 全量训练完成 + eval 新基线 —— **到位率 90.9% ≥ 90% 验收线**，课程 + 域随机化全程推进零 NaN
+
+---
+
+## 核心功能
+
+1. **GPU 并行端到端训练** — Isaac Lab + rsl_rl PPO，任务 `G1DArm-Reach`（单臂 reaching），4090 上 4096 envs 并行，5 阶段步数驱动课程 + DR 全家桶（ADR 0004）
+2. **球域目标采样** — 目标按「以 shoulder_pitch 为心、半径 0.11~0.37 m × 仰角 ±60° × 方位角 −30°~+100°」厚壳球域采样/过滤（ADR 0003），训练 = 部署同一只球
+3. **ONNX 导出一键部署** — best 模型 → ONNX（PyTorch 一致性 ~5e-5），部署契约（球域/观测/话题）单一来源 `deploy_contract.py`，杜绝 sim2real 口径漂移
+4. **NX 真机直接控制** — onnxruntime 推理 50Hz 输出 7 维 Δq → Unitree SDK2 DDS 下发电机；无规划节点，链路短
+5. **sim / real 双模式 + 安全层** — 目标球域过滤 + 关节硬限幅 + 命令限速（默认 3.0 rad/s）；停止走软停缓降失能，**不坠落**
+6. **Action 兼容接口** — `/arm_move` action 兼容上层既有调用习惯（内部转发 RL 链），真机已验证跑通
+
+---
+
+## 技术路线
+
+**上层只需下发一个 torso 系目标位姿，其余全部由 RL 策略完成**：
+
+```mermaid
+flowchart TD
+    A["🎯 上层 / 视觉端<br/>下发目标位姿（torso 系，frame_id=torso_link）"] --> B["🧠 rl_policy_node（NX, onnxruntime）<br/>28 维观测组拼 → ONNX 推理 → 7 维 Δq（50Hz）"]
+    B --> C["🦾 robot_interface_node（NX, C++）<br/>安全校验 + 限速 + 插值 + 软停"]
+    C --> D["🔌 DDS rt/lowcmd<br/>Unitree SDK2（35 关节拼帧）"]
+    D --> E["🚀 G1-D 真机电机"]
+    E --> F["✅ /joint_states 反馈<br/>到位判定：pos < 3cm 且 orient < 5°"]
+
+    G["🧪 训练（开发机 / 云端）<br/>Isaac Lab · G1DArm-Reach · rsl_rl PPO<br/>512~4096 envs × 50k iter"] --> H["⏏️ policy_export.py<br/>model_best.pt → g1d_arm_reach_policy.onnx"]
+    H -. 离线导出 .-> B
+
+    classDef nodeStyle fill:#e1f5fe,stroke:#0277bd,stroke-width:2px,rx:10,ry:10
+    class A,B,C,D,E,F,G,H nodeStyle
+```
+
+---
+
+## 快速开始
+
+> ⚠️ **环境两套**：训练/评估在开发机（conda `env_isaaclab`，Python 3.11）；真机部署在 NX（Foxy，`-DG1_REAL_ROBOT=ON` 编译）。二者独立，勿混。
+
+### 🧪 训练 / 评估（开发机）
+
+```bash
+# ① 激活环境
+conda activate env_isaaclab
+pip install -e src                    # 安装 g1d_rl 训练包（Isaac Lab 任务注册）
+
+# ② 列出可用任务
+bash scripts/train.sh --list
+
+# ③ 训练（headless；本地 8GB 显存 ≤512 envs，云端 4090 可 2048~4096）
+bash scripts/train.sh --task G1DArm-Reach --num_envs 512 --max_iterations 50000
+
+# ④ 达标评估（勿与训练并发，双 Kit 抢内存会卡）
+bash scripts/play.sh --headless --num_episodes 200                     # 到位率评估
+python src/g1d_rl/eval/eval_reach.py --task G1DArm-Reach \
+  --num_episodes 200                                                    # 详细 eval（误差分箱）
+
+# ⑤ ONNX 导出（部署物，见 src/g1d_rl/deploy/policy_export.py）
+python src/g1d_rl/deploy/policy_export.py
+```
+
+### 🦾 NX 真机部署（生产）
+
+```bash
+# ── 开发机：编译真机版 + 同步部署物（onnx + 契约三脚本 + C++ 源码重编译）
+cd ~/G1D_Arm_isaac_RL_ws
+colcon build --packages-select g1_arm_controller_rl --cmake-args -DG1_REAL_ROBOT=ON
+scp models/g1d_arm_reach_policy.onnx g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/models/
+scp src/g1_arm_controller_rl/scripts/{deploy_contract,rl_policy_node,target_publisher}.py \
+    g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/g1_arm_controller_rl/scripts/
+
+# ── NX 端 ──
+ssh g1-robot
+source ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/install/setup.bash   # 嵌套工作区 install
+conda deactivate                                                     # 防 conda py3.13 抢 python3
+ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=real
+
+# ① 先初始化准备位（必做！上电后手臂下垂奇异，直接发远目标轨迹质量差）
+ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
+  "{header: {frame_id: torso_link}, \
+   pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}"
+# ② 到位后再发实际工作目标（单位四元数 = 手指朝前）
+```
+
+> 📖 **消息接口 / 完整工作流 / 外部调用协议 / 已知问题见功能包 README 第 4、8、15 章**（见下文文档导航）。
+
+---
+
+## 环境依赖与硬件清单
+
+### 双平台
+
+| 项目 | 开发机（训练/评估） | 机器人机载 NX（部署） |
+|------|---------------------|----------------------|
+| OS | Ubuntu 22.04 | Ubuntu 20.04 (JetPack) |
+| 架构 | x86_64 | aarch64（Jetson Orin NX） |
+| ROS2 | Humble | Foxy |
+| 物理引擎 / RL | Isaac Sim 5.1.0.0 + Isaac Lab 0.54.4 + rsl_rl 5.0.1 | —（只跑 ONNX 推理） |
+| Python | 3.11（conda `env_isaaclab`） | 3.8（系统，launch 绝对路径直启） |
+| 推理运行时 | torch（训练） | onnxruntime（aarch64） |
+| Graming GPU | RTX 4060 Ti 8GB（本地）/ RTX 4090 24GB（云端算力自由平台） | — |
+| Unitree SDK2 | — | 必须（`~/unitree_sdk2`） |
+| RMW | CycloneDDS | 同左 |
+
+### 机器人硬件
+
+| 组件 | 型号 | 说明 |
+|------|------|------|
+| 机器人 | 宇树 G1-D 人形 | 双臂各 7-DOF + 腰部 + AGV 底盘；本工程控制**左臂 7 关节**（shoulder_pitch/roll/yaw, elbow, wrist_roll/pitch/yaw） |
+| 机载电脑 | Jetson Orin NX | 运行部署链全栈（rl_policy + robot_interface + action server） |
+| 部署链路 | onnx + 契约三脚本 scp 同步 | 换模型 = 换 onnx + 同步契约脚本，链路代码零改动 |
+
+---
+
+## 项目结构
+
+```
+G1D_Arm_isaac_RL_ws/
+├── README.md                    # 本交付文档（仓库对外门面）
+├── src/
+│   ├── g1d_rl/                  # ⭐ Isaac Lab 训练包（pip -e install，可导入）
+│   │   ├── assets/robots/g1d/   # G1D 单臂 URDF/USD 资产 + 转换工具
+│   │   ├── tasks/manipulation/  # 任务注册 + mdp(obs/reward/action) + agents(PPO)
+│   │   ├── train/               # train.py（rsl_rl PPO，best 落盘）
+│   │   ├── eval/                # eval_reach.py / calibrate_workspace.py
+│   │   └── deploy/              # policy_export.py（ONNX 导出）
+│   └── g1_arm_controller_rl/    # 📦 部署包（ROS2，NX 真机）⭐ → 见其 README
+│       ├── scripts/             # deploy_contract.py / rl_policy_node.py / target_publisher.py
+│       ├── launch/ · action/ · urdf/ · config/ · src/ · meshes/
+├── config/  models/             # 配置 / 策略产物（onnx + deploy_cfg.json）
+├── scripts/                     # train.sh / play.sh / eval_reach / 云端脚本
+├── docs/                        # ADR / 术语表 / 踩坑实录（低频查阅）
+└── external/unitree_rl_lab/     # 参考框架（clone，不入库）
+```
+
+---
+
+## 通信接口摘要
+
+> 🚨 **末端参考点（本项目）**：目标位姿的 position/orientation 描述的是 **`left_wrist_yaw_link` 本体原点**在 torso 系下的位姿（训练 ee = body 原点，**无 site 偏移**）。
+> 参考 Tesseract 项目的 TCP = 夹爪基座 `left_dex1_1_base_link`、零位 `(0.245, 0.152, 0.051)`、朝前 `q=∠(0,0,-0.707,0.707)` —— **这些数值/参考点都不适用于本项目**。
+
+| 方向 | 话题 / Action | 类型 | 说明 |
+|------|---------------|------|------|
+| 订阅 | `/target_pose` | `geometry_msgs/PoseStamped` | **主接口**：目标位姿，frame_id = `torso_link`，X 前 / Y 左(左臂) / Z 上 |
+| Action | `/arm_move` | `g1_arm_controller_rl/ArmMove` | 兼容接口：goal → 转发 `/target_pose`，`result_code` 0=到位 / 1=规划超时 / 2=取消 |
+| 发布 | `/planned_joint_trajectory_L` | `trajectory_msgs/JointTrajectory` | 策略输出 2 点流式关节轨迹（当前位→目标位，50Hz） |
+| 发布 | `/joint_states` | `sensor_msgs/JointState` | 当前关节状态（7 关节，~50Hz） |
+| 服务 | `/soft_stop` | `std_srvs/SetBool` | 程序化软停（缓降 hang + 失能，~4s，**不坠落**） |
+
+**朝向四元数（关键，勿照参考项目抄）**：
+
+| 朝向 | 四元数 `(w,x,y,z)` |
+|------|-------------------|
+| **朝前**（默认工作） | `w=1, x=0, y=0, z=0`（单位四元数） |
+| 绕 Z 右转 90°（朝右） | `w=0.707, x=0, y=0, z=-0.707` |
+
+> ⚠️ 09-02 实测校正：参考项目文档的「朝前」`(w=0.707,z=-0.707)` 在**本项目**是**朝右**。首次真机移动先下靠内安全点小步确认朝向。
+
+---
+
+## 常见问题排查（Top）
+
+| 现象 | 根因 / 处置 |
+|------|-------------|
+| 发目标机械臂不动 | 目标不在球域内（安全层忽略）→ 检查半径/角度（见功能包 README §4.4）；或节点/DDS 异常 |
+| Action 卡 `Waiting for an action server...` | DDS 域不一致：launch 与调用方终端必须同域同 RMW |
+| 手发抖 / 偶发震颤 | 见「已知问题」：已回退常量持位版；尚未根治则走策略侧到位冻结方向 |
+| 上电后发远目标动作怪异 | 先初始化准备位再发工作目标（手臂下垂 = 奇异起点） |
+| 训练 eval 到位率低 | 检查模型是否为 best（iter 49600）而非终点模型；ADR 0005 best 判据待实现 |
+| NX 报 `rclpy._rclpy` 找不到 | conda base py3.13 抢 python3 → `conda deactivate`（launch 已绝对路径免疫） |
+
+---
+
+## 开发规范
+
+- **语言**：训练/部署 Python（isort/black + flake8，对齐 unitree_rl_lab）；执行层 C++（ROS2，OOP）
+- **文档**：CLAUDE.md 管「不变的规则」，PROGRESS.md 管「变化的状态」，功能包 README 为接口单一数据源
+- **提交**：小改动直提 master，大改动走 `feature/*` / `fix/*`，合入 `--no-ff`；合入 master + push 需确认
+- **GitHub 风格**：commit message 仅体现用户本人，不加 AI 共同作者署名
+
+---
+
+## 文档导航
+
+| 文档 | 内容 |
+|------|------|
+| [src/g1_arm_controller_rl/README.md](src/g1_arm_controller_rl/README.md) | ⭐ **部署包深文档（15 章，单一数据源）**：架构 / 接口 / 球域契约 / 参数 / 工作流 / 初始化协议 / 真机测试链路 / 已知问题 |
+| [src/README.md](src/README.md) | 训练侧工作空间总览（训练/评估/云端/环境交付口径）+ 文档导航 |
+| [CLAUDE.md](CLAUDE.md) | 开发上下文基线：架构决策、话题参数表、USD 转换规则、云端训练手册 |
+| [PROGRESS.md](PROGRESS.md) | 开发进度快照（跨会话恢复用，不入 git） |
+| [docs/adr/](docs/adr/) | 架构决策记录（0003 球域 / 0004 课程DR / 0005 best 判据） |
+
+---
+
+## 致谢
+
+本项目基于以下优秀开源项目构建：
+
+- [Isaac Lab](https://github.com/isaac-sim/IsaacLab) — GPU 物理引擎 RL 框架
+- [unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab) — 宇树官方 Isaac Lab RL 参考框架（参考实现）
+- [rsl_rl](https://github.com/leggedrobotics/rsl_rl) — PPO 训练算法库
+- [onnxruntime](https://github.com/microsoft/onnxruntime) — 真机部署推理引擎
+- [Isaac Sim](https://www.isaacsim.omniverse.nvidia.com/) — 物理仿真平台
