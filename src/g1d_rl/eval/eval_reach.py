@@ -47,6 +47,130 @@ def _quat_angle(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:
     return 2.0 * np.arccos(dot)
 
 
+def _collect_records(env, policy, num_episodes, device,
+                     gui_beat=None, should_continue=None):
+    """在已建 env 上以确定性推理跑 num_episodes，返回 records。
+
+    从 obs 精确解包到位判据（见模块 docstring 的 28 维协议），首个命中/结束时记一条 record。
+    gui_beat: 非 None 时每步 sleep 到该周期（GUI 匀速播放）；should_continue: 非 None 时每步
+    检查是否继续（GUI 点 X 中断）。headless 纯评估两者都不传。
+
+    ⚠️ reset 与 step 须在同一 inference_mode 块内（对齐 rsl_rl rollout）：否则单 env 多次评估
+    （eval_select_best 换 ckpt）时，上次 step 产出的 inference buffer 被下次 reset 在 inference_mode
+    外 inplace → 报 "Inplace update to inference tensor outside InferenceMode"。实测 49600 成功、
+    49700 起全失败的根因（2026-09-05）。
+    """
+    n_env = env.num_envs if hasattr(env, "num_envs") else env.unwrapped.num_envs
+    first_hit = np.zeros(n_env, dtype=bool)
+    ep_reward = np.zeros(n_env, dtype=np.float64)  # 每 env 当前 episode 累计 reward
+    records = []
+    total_episodes = 0
+    step_of_ep = np.zeros(n_env, dtype=int)
+
+    # reset 与 step 统一包在 inference_mode 内（对齐 rsl_rl rollout）。关键：若 reset 在
+    # inference_mode 外执行，会对上次 step（inference_mode 内）产出的 inference buffer inplace
+    # （如 events.reset_arm_joints → write_joint_state_to_sim → velocity buffer），报
+    # "Inplace update to inference tensor outside InferenceMode"。单跑一次不炸（buffer 全新），
+    # 但 eval_select_best 同 env 连续评估多个 ckpt 时第二个起必炸（实测 2026-09-05）。
+    with torch.inference_mode():
+        obs, _ = env.reset()
+        obs = obs.to(device=device)
+        while total_episodes < num_episodes:
+            t_start = time.time()
+            if should_continue is not None and not should_continue():
+                break
+            actions = policy(obs)
+            obs, reward, dones, infos = env.step(actions)
+            obs = obs.to(device=device)
+            obs_np = obs["policy"].cpu().numpy()
+            reward_np = reward.cpu().numpy() if hasattr(reward, "cpu") else np.asarray(reward)
+
+            ee_pos = obs_np[:, _SL["ee_pos"]] * _OBS_SCALE
+            goal_pos = obs_np[:, _SL["goal_pos"]] * _OBS_SCALE
+            ee_q = obs_np[:, _SL["ee_quat"]]
+            goal_q = obs_np[:, _SL["goal_quat"]]
+            pos_err = np.linalg.norm(ee_pos - goal_pos, axis=1)
+            orient_err = _quat_angle(ee_q, goal_q)
+            hit = (pos_err < _POS_TOL) & (orient_err < _ORIENT_TOL)
+
+            newly = hit & (~first_hit)
+            for i in np.where(newly)[0]:
+                records.append({
+                    "success": True, "pos_err": float(pos_err[i]),
+                    "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
+                    "goal": goal_pos[i].tolist(), "reward": float(ep_reward[i]),
+                })
+                first_hit[i] = True
+
+            ep_reward += reward_np
+            step_of_ep += 1
+
+            done_ids = np.where(dones.cpu().numpy())[0]
+            for i in done_ids:
+                total_episodes += 1
+                if not first_hit[i]:
+                    records.append({
+                        "success": False, "pos_err": float(pos_err[i]),
+                        "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
+                        "goal": goal_pos[i].tolist(), "reward": float(ep_reward[i]),
+                    })
+                first_hit[i] = False
+                step_of_ep[i] = 0
+                ep_reward[i] = 0.0
+
+            if gui_beat is not None:
+                time.sleep(max(0.0, gui_beat - (time.time() - t_start)))
+
+    return records
+
+
+def evaluate_checkpoint(env, policy, num_episodes, device, print_summary=True,
+                        gui_beat=None, should_continue=None):
+    """在已建 Play env 上评估一个确定性 policy，返回指标 dict（供挑选器/单跑共用）。
+
+    Args:
+        env: 已构建的 RslRlVecEnvWrapper（Play cfg，旁路课程/DR）。
+        policy: 确定性推理 policy（get_inference_policy 产出，eval_mode）。
+        num_episodes: 评估的 episode 总数（跨所有 env）。
+        device: obs 所在设备。
+        print_summary: 是否打印汇总（单跑 True；挑选器逐 ckpt 评估可关）。
+        gui_beat: GUI 匀速播放节拍秒数（None=headless 纯评估不节拍）。
+        should_continue: 可选 callable，每步询问是否继续（GUI 点 X 中断）。
+
+    Returns:
+        dict: 含 success_rate / mean_reward / mean_pos_err / mean_orient_err /
+              mean_hit_step / n_episodes / records。
+    """
+    records = _collect_records(env, policy, num_episodes, device,
+                               gui_beat=gui_beat, should_continue=should_continue)
+    ok = sum(r["success"] for r in records)
+    n = len(records)
+    succ_rate = ok / n if n else 0.0
+    avg_pos = np.mean([r["pos_err"] for r in records]) if records else float("nan")
+    avg_orient = np.mean([r["orient_err"] for r in records]) if records else float("nan")
+    hits = [r["hit_step"] for r in records if r["success"]]
+    avg_hit_step = np.mean(hits) if hits else float("nan")
+
+    if print_summary:
+        print(f"\n================  G1DArm-Reach 评估  ================", flush=True)
+        print(f"episodes : {n}", flush=True)
+        print(f"首次成功率: {succ_rate*100:.1f} %   (验收 ≥90%)", flush=True)
+        print(f"mean pos_err   : {avg_pos*100:.2f} cm   (容差 3cm)", flush=True)
+        print(f"mean orient_err: {np.degrees(avg_orient):.2f} °    (容差 5°)", flush=True)
+        print(f"mean 到位步数  : {avg_hit_step:.1f} 步 @20ms", flush=True)
+        print(f"成功率{'达成 ✅' if succ_rate >= 0.9 else '未达成 ❌'}", flush=True)
+
+    return {
+        "success_rate": succ_rate,
+        "mean_reward": float(np.mean([r.get("reward", 0.0) for r in records])) if records else 0.0,
+        "mean_pos_err": float(avg_pos),
+        "mean_orient_err": float(avg_orient),
+        "mean_hit_step": float(avg_hit_step),
+        "n_episodes": n,
+        "records": records,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Eval G1DArm-Reach trained policy.")
     parser.add_argument("--num_envs", type=int, default=16)
@@ -104,7 +228,7 @@ def main():
             if not runs:
                 print("[Error] 未找到 logs/rsl_rl/G1DArm-Reach/*/，请先训练或 --checkpoint 指定")
                 return
-            # 优先取 best（训练侧 BestModelOnPolicyRunner 落盘，见 train.py）；
+            # 优先取 best（由 eval_select_best.py 训练后 Play-eval 产出，见该脚本 / ADR 0005）；
             # 无 best 时数值排序取最新——lexicographic sort 会把 model_9900 排到
             # model_49999 之后（'9'>'4'），导致取到中途策略（8-25 曾误用 9900 算出 70.1%）。
             best_path = os.path.join(runs[-1], "model_best.pt")
@@ -132,82 +256,16 @@ def main():
         # 确定性推理走官方 play.py 范式 get_inference_policy（内部已 eval_mode）
         policy = runner.get_inference_policy(device=device)
 
-        # --- 评估循环，从 obs 解包精确指标 ---
-        obs, _ = env.reset()
-        obs = obs.to(device=device)
-        n_env = env.num_envs if hasattr(env, "num_envs") else env.unwrapped.num_envs
-
-        # 每 env 追踪：本 episode 是否已达成（首次）
-        first_hit = np.zeros(n_env, dtype=bool)
-        records = []  # 每个完成 episode: (success, pos_err@hit/first-hit-or-final, orient_err, hit_step)
-
-        total_episodes = 0
-        step_of_ep = np.zeros(n_env, dtype=int)
-        # 实时节拍：按 step_dt 匀速播放（对齐官方 play.py），GUI 下肉眼可跟踪
+        # --- 评估：复用模块级 evaluate_checkpoint（含确定性推理 + 从 obs 精确解包）---
+        # GUI 下按 step_dt 匀速播放 + 支持点 X 中断；headless 纯评估不节拍
         step_dt = env.unwrapped.step_dt
-
-        while total_episodes < args_cli.num_episodes and simulation_app.is_running():
-            t_start = time.time()
-            with torch.inference_mode():
-                actions = policy(obs)
-                obs, reward, dones, infos = env.step(actions)
-            obs = obs.to(device=device)
-            # rsl_rl≥5 wrapper 返回 TensorDict（obs_groups），平铺 28 维张量在 "policy" 键下
-            obs_np = obs["policy"].cpu().numpy()
-
-            # 解包末端/目标位姿
-            ee_pos = obs_np[:, _SL["ee_pos"]] * _OBS_SCALE
-            goal_pos = obs_np[:, _SL["goal_pos"]] * _OBS_SCALE
-            ee_q = obs_np[:, _SL["ee_quat"]]
-            goal_q = obs_np[:, _SL["goal_quat"]]
-            pos_err = np.linalg.norm(ee_pos - goal_pos, axis=1)
-            orient_err = _quat_angle(ee_q, goal_q)
-            hit = (pos_err < _POS_TOL) & (orient_err < _ORIENT_TOL)
-
-            # 首次命中记录
-            newly = hit & (~first_hit)
-            for i in np.where(newly)[0]:
-                records.append({
-                    "success": True, "pos_err": float(pos_err[i]),
-                    "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
-                    "goal": goal_pos[i].tolist(),
-                })
-                first_hit[i] = True
-
-            step_of_ep += 1
-
-            # 处理 episode 结束（time_out）
-            done_ids = np.where(dones.cpu().numpy())[0]
-            for i in done_ids:
-                total_episodes += 1
-                if not first_hit[i]:
-                    records.append({
-                        "success": False, "pos_err": float(pos_err[i]),
-                        "orient_err": float(orient_err[i]), "hit_step": int(step_of_ep[i]),
-                        "goal": goal_pos[i].tolist(),
-                    })
-                first_hit[i] = False
-                step_of_ep[i] = 0
-
-            # 实时节拍：补齐本步剩余时间，GUI 下按真实速率播放
-            time.sleep(max(0.0, step_dt - (time.time() - t_start)))
-
-        # --- 汇总验收指标 ---
-        ok = sum(r["success"] for r in records)
-        n = len(records)
-        succ_rate = ok / n if n else 0.0
-        avg_pos = np.mean([r["pos_err"] for r in records])
-        avg_orient = np.mean([r["orient_err"] for r in records])
-        hits = [r["hit_step"] for r in records if r["success"]]
-        avg_hit_step = np.mean(hits) if hits else float("nan")
-
-        print(f"\n================  G1DArm-Reach 评估  ================", flush=True)
-        print(f"episodes : {n}", flush=True)
-        print(f"首次成功率: {succ_rate*100:.1f} %   (验收 ≥90%)", flush=True)
-        print(f"mean pos_err   : {avg_pos*100:.2f} cm   (容差 3cm)", flush=True)
-        print(f"mean orient_err: {np.degrees(avg_orient):.2f} °    (容差 5°)", flush=True)
-        print(f"mean 到位步数  : {avg_hit_step:.1f} 步 @20ms", flush=True)
-        print(f"成功率{'达成 ✅' if succ_rate >= 0.9 else '未达成 ❌'}", flush=True)
+        summary = evaluate_checkpoint(
+            env, policy, args_cli.num_episodes, device,
+            print_summary=True,
+            gui_beat=step_dt if not args_cli.headless else None,
+            should_continue=(simulation_app.is_running if not args_cli.headless else None),
+        )
+        records = summary["records"]
 
         # --- 失败模式诊断（8-25：71.1% 平台化——判「不可达目标子集」还是「姿态整形缺失」）---
         fails = [r for r in records if not r["success"]]
