@@ -1,6 +1,6 @@
 # G1D 单臂 Reaching 强化学习项目工程总览
 
-> 文档版本：2026-09-05
+> 文档版本：2026-09-07
 >
 > 数据口径：以仓库当前代码、ADR、校准报告、训练健康记录和已记录实验结果为准。正文中的 `[待补充]` 表示仓库没有可核验数据，不使用典型值替代。
 
@@ -303,6 +303,87 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 2. 伺服层继续使用 28 维状态/目标接口和 7 维 Δq policy，以 50Hz 跟踪规划层的滚动目标；必要时增加目标速度或历史帧观测，并重新训练/导出契约。
 3. 执行层增加真实位姿误差、速度误差和稳定保持条件，替换当前 action 时间窗 SUCCESS；完成后再统计真机成功率。
 4. 对动态任务单独定义评估口径：跟踪位置误差、姿态误差、延迟、丢帧恢复和碰撞率，不能直接复用静态首次成功率。
+
+## 11. 交流速查：RL 概念与对外口径
+
+> **用途**：向别人介绍项目、面试被问时先扫本章再开口。数据全部来自 §1~§6 与 agent cfg（`agents/rsl_rl_ppo_cfg.py`），**不引入新实验数据**；完整规格见对应章节，冲突时以正文为准。
+
+### 11.1 三连问：框架 / 算法 / 策略
+
+| 问法 | 专业口径 | 本项目 | 嵌入式类比 |
+|---|---|---|---|
+| 什么框架 | 仿真+环境框架 / 训练库 | **Isaac Lab**（环境，基于 Isaac Sim）+ **rsl_rl**（训练） | 整个 RTOS + 板级驱动 + 应用骨架 |
+| 什么算法 | 从数据里学习的方法 | **PPO**（on-policy，actor-critic） | PID 家族里的某套整定法 |
+| 什么策略 | 被训练出的控制器函数 π(a\|s) | 三层 MLP `[512,256,128]`，输出高斯分布 mean+std | 烧进 MCU 的查表/函数：观测 → 关节指令 |
+
+**易混点**：策略 ≠ 算法。策略是被训练出来的函数，算法是训练它的方法。被问"用的什么策略"答"PPO"是把算法当策略——严谨口径是「策略=MLP，训练算法=PPO」。
+
+### 11.2 「训了多少轮」——先对齐口径再回答
+
+口语"轮"可能指 4 种东西，按数值从小到大：
+
+| 术语 | 定义 | 本项目数值 | 备注 |
+|---|---|---|---|
+| step | 一次控制动作 | 0.02s / 50Hz | 与部署侧 50Hz 对齐 |
+| episode | 一次完整任务 | 8s = 400 步 | `episode_length_s=8.0` |
+| iteration | 采样 24 步 + 一次 PPO 更新 | `max_iterations=50000` | 采样+更新的完整循环 |
+| epoch | 同一批数据重复学习次数 | 5（`num_learning_epochs=5`） | 一批数据切 4 mini-batch 学 5 遍 |
+
+**最易被问倒**：iteration（采样+更新一次）≠ epoch（同一批数据重复学一遍）。rsl_rl / Isaac Lab 语境里"训了多少轮"默认指 iteration；听到 epoch 必须追问口径（SB3 等框架语义不同）。PPO 超参全表见 §3.1。
+
+### 11.3 num_envs 不同 → iteration 不可直接比（对外必带规模）
+
+```
+每 iteration 样本 = num_envs × num_steps_per_env(24)
+总训练样本     = num_envs × 24 × max_iterations
+```
+
+| 场景 | num_envs | 每 iter 样本 | 50k 总样本 | 对比 |
+|---|---|---|---|---|
+| 本地 4060Ti 8GB | 512 | 12,288 | **6.14 亿** | 与 §6 的 614.4M 同源 |
+| 云端 4090 24GB | 4096 | 98,304 | **约 49 亿** | 数据量 8× |
+
+- **结论**：裸报"5 万 iteration"不说明训练量；**对外统一口径 = 总样本量** `num_envs × num_steps_per_env × max_iterations`，且 algorithm cfg 一致才可比。
+- 大 num_envs 的迭代质量差异：单次更新批次更大 → 梯度估计更稳；并行覆盖更多初始位形/课程阶段 → 探索面更广；但 on-policy 数据用一次就扔，**不省数据，只是更密更快**。
+- 数量级直觉：机器人控制 PPO 完整训练常见 **10⁸~10⁹ 条样本**；本项目云端约 49 亿。短冒烟（500 iter @ 512 envs）≈ **614 万样本**，只验证链路、不产有效策略。
+- 反向坑：同 iteration 数下大 envs 学习曲线"看起来进步更快"——因横轴是 iteration 而非样本量；比较学习曲线要统一横轴为总样本或时长。
+
+### 11.4 一次 iteration 内部（数据流，串起 PPO 名词）
+
+```
+① rollout 采样：num_envs 并行跑 24 步，收集 num_envs×24 条 (s,a,r,s')
+② GAE 算优势：value 网络估计"这步比预期好多少"（γ=0.99, λ=0.95）
+③ PPO 更新：切 4 mini-batch，每份学 5 epoch；clip=0.2 限幅，entropy=0.01 保探索
+④ 更新 actor（策略）+ critic（价值）→ 进下一 iteration
+```
+
+类比：iteration ≈ 控制循环一次周期——采样≈读传感器，优势≈算误差，更新≈在线调参（调的是网络权重，不是 Kp/Kd）。
+
+### 11.5 高频概念速查
+
+| 概念 | 一句话 | 本项目落点 |
+|---|---|---|
+| on/off-policy | 数据用一次就扔 / 可反复回放 | PPO 是 on-policy |
+| exploration | 训练期随机动作（高斯采样） | 训练随机；eval/部署用确定性 mean |
+| critic / value | 估计状态值，供优势计算 | 与 actor 同构，28 维 obs 无特权 |
+| advantage / GAE | "这步比预期好多少" | `lam=0.95` |
+| entropy | 动作分布混乱度，探索旋钮 | `entropy_coef=0.01` |
+| PPO clip | 单次更新幅度上限 | `clip_param=0.2`（≈限幅器） |
+| curriculum | 从简单到难分阶段学 | 5 阶段（§2.4） |
+| domain randomization | 训练期随机化域差，服务 sim2real | 质量/PD/摩擦/延迟/push（§2.5） |
+| sim2real | 仿真 → 真机迁移 | DR + deploy_contract 契约 + ONNX |
+| success rate | 评估核心指标 | Play 口径 90.9% / 208 eps（§6） |
+| best / checkpoint | 快照 vs 最优 | ADR 0005：训练后 Play-eval 挑（§3.2） |
+| adaptive lr | 按 KL 散度自动调学习率 | `schedule="adaptive"`, `desired_kl=0.01` |
+
+**面试易混点**：①"轮"= iteration ≠ epoch；②4096 envs 是并行仿真规模，不是算法本身；③冒烟 ≠ 训练完成；④success rate 必须带 episodes 数。
+
+### 11.6 对外口径模板
+
+**30 秒版**：
+> 「G1D 单臂 reaching：Isaac Lab + rsl_rl，PPO 训练 MLP 策略。4096 并行 envs 训 5 万 iteration（约 49 亿样本），带 5 阶段课程 + 域随机化。Play 干净口径 eval 成功率 90.9%（208 局），导出 ONNX 上 NX 真机验证通过。」
+
+**追问 1 分钟版**：补「epoch=5、每 iter 24 步、critic 共用 obs、eval 用确定性 mean、ADR 0005 训练后 Play-eval 全量挑 best」。
 
 ## 数据核验自查清单
 
