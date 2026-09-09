@@ -46,7 +46,7 @@ flowchart TD
     G["🧪 训练（开发机 / 云端）<br/>Isaac Lab · G1DArm-Reach · rsl_rl PPO<br/>512~4096 envs × 50k iter"] --> H["⏏️ policy_export.py<br/>model_best.pt → g1d_arm_reach_policy.onnx"]
     H -. 离线导出 .-> B
 
-    classDef nodeStyle fill:#e1f5fe,stroke:#0277bd,stroke-width:2px,rx:10,ry:10
+    classDef nodeStyle fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc,rx:10,ry:10
     class A,B,C,D,E,F,G,H nodeStyle
 ```
 
