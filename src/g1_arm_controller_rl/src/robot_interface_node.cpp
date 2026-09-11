@@ -369,7 +369,7 @@ void RobotInterfaceNode::onPlannedTrajectory(
   trajectory_msgs::msg::JointTrajectory interpolated =
     interpolateToControlRate(*msg, control_rate_);
 
-  RCLCPP_INFO_THROTTLE(this->get_logger(),*node_->get_clock(), 1000,
+  RCLCPP_INFO_THROTTLE(this->get_logger(),*(this->get_clock()), 1000,
     "Accepted: %zu joints × %zu pts → interpolated %zu pts",
     msg->joint_names.size(), msg->points.size(), interpolated.points.size());
 
