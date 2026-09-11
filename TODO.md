@@ -5,7 +5,7 @@
 
 ## P1 核心功能缺口
 - [ ] **NX 高抬保持震颤验证** —— 高抬目标保持 >5min，确认「少量偶发、不渐强」定性；仍震则走策略侧「到位冻结」方向（清来源：09-02 遗留）
-- [ ] **agent_cfg `resume` 改回 False** —— 部署/训练前复位（ADR 0005 后改 True 跑过，现训练新模型前须回收）
+- [x] **agent_cfg `resume` 复位核实** —— 已核实本地默认 False（上游默认、cfg 无显式设置、git 无 True 固化），**无需改代码**；三处过期文档（CLAUDE.md 头部/src-README）已同步
 
 ## P2 功能完善 / 正确性
 - [~] **slamware 域冲突观察项** —— NX 常驻 Slamware 视觉栈(root+FastRTPS+domain 0)的异构 SPDP 与 CycloneDDS 同域互操作；launch 实测未崩但裸测 domain 0 崩过(gdb 实锤 libddsc 解析崩)。常开场景偶发段错误**先查 Slamware** 是否换 domain/RMW；再现则隔离域或协调

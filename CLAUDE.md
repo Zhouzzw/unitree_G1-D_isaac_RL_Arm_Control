@@ -2,7 +2,7 @@
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
 > **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：**新基线上真机验证通过**（08-29）：云端 50k 训练（49955 iter，4096 envs，eval 90.9% ≥90% ✅）→ **model_best(iter 49600) 导出 ONNX 上 NX 真机验证通过，效果好**；对表测试三项全绿；部署物四件套（onnx+球域契约三脚本）同步 NX 全 MD5 ✓。目标=以 shoulder_pitch 为心厚壳球域，torso 系肩心 (0.004,0.100,0.248)，**r=(0.11,0.37)** × **el∈(-60°,+60°)** × az∈(-30°,+100°)（ADR 0003）。**ADR 0004 课程+DR**（步数驱动 5 阶段 + DR 全家桶，训练全开/Play 旁路）。**ADR 0005 已实现**（09-05，85a9a3d）：best 改由训练后 Play-eval 全量挑选，eval 平均 reward 创新高才存（弃训练 reward 均值），见 [docs/adr/0005-best-model改用eval评估.md](docs/adr/0005-best-model改用eval评估.md)。**下一步**：agent_cfg resume 改回 False。⚠️ 云端用 pip 版 IsaacLab 需打补丁（scripts/apply_cloud_patch.sh）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。⚠️ NX 部署物同步走一键脚本 **scripts/deploy_to_nx.sh**（rsync 部署包+onnx → NX 嵌套 ws → NX real 编译），src 改部署侧必跑。
+> **当前状态**：**新基线上真机验证通过**（08-29）：云端 50k 训练（49955 iter，4096 envs，eval 90.9% ≥90% ✅）→ **model_best(iter 49600) 导出 ONNX 上 NX 真机验证通过，效果好**；对表测试三项全绿；部署物四件套（onnx+球域契约三脚本）同步 NX 全 MD5 ✓。目标=以 shoulder_pitch 为心厚壳球域，torso 系肩心 (0.004,0.100,0.248)，**r=(0.11,0.37)** × **el∈(-60°,+60°)** × az∈(-30°,+100°)（ADR 0003）。**ADR 0004 课程+DR**（步数驱动 5 阶段 + DR 全家桶，训练全开/Play 旁路）。**ADR 0005 已实现**（09-05，85a9a3d）：best 改由训练后 Play-eval 全量挑选，eval 平均 reward 创新高才存（弃训练 reward 均值），见 [docs/adr/0005-best-model改用eval评估.md](docs/adr/0005-best-model改用eval评估.md)。**下一步**：暂无（`agent_cfg.resume` 已核实为上游默认 False，从头训练语义，无需改代码）。⚠️ 云端用 pip 版 IsaacLab 需打补丁（scripts/apply_cloud_patch.sh）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。⚠️ NX 部署物同步走一键脚本 **scripts/deploy_to_nx.sh**（rsync 部署包+onnx → NX 嵌套 ws → NX real 编译），src 改部署侧必跑。
 
 ## 文档索引
 

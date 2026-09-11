@@ -150,7 +150,7 @@ pip install -e src        # 安装 g1d_rl 训练包（打包定义 src/setup.py�
 2. **评估勿与训练并发**：双 Isaac Kit 抢内存会卡死（本机 15.6G RAM），等等训练完单跑
 3. **GUI 可视化套内存看门狗** `gui_guard.sh`（Kit GUI 曾抖死整机）
 4. **ADR 0005 已实现**：best = 训练后 Play-eval 全量挑选（eval_select_best.py），勿再手工按训练 reward 挑 best
-5. **`agent_cfg.resume` 默认 True 是续训临时值**，下轮从头训练前改回 False
+5. **`agent_cfg.resume` = False（上游默认，已核实）**：`train.py` 按此从零训练；续训是临时操作（云端断点续跑用过），训练新模型前确认保持 False
 6. **开发背景只维护 CLAUDE.md / PROGRESS.md**，缺失信息以这两个为准
 
 ---
