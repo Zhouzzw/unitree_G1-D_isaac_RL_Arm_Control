@@ -137,11 +137,11 @@ G1D_Arm_isaac_RL_ws/
 
 已装毕（2026-08-21）：`env_isaaclab`（Py3.11）+ Isaac Sim 5.1.0.0 + IsaacLab 0.54.4 + rsl_rl 5.0.1。
 全量配置过程 + 坑见 [docs/isaac_env_config_note.md](docs/isaac_env_config_note.md)。
+**从零重新安装 / 完整编译流程见 [docs/依赖编译指南.md](docs/依赖编译指南.md)**（训练侧 / 云 4090 / 部署侧三条工具链的权威入口）。
 
 ```bash
 conda activate env_isaaclab
 pip install -e src        # 安装 g1d_rl 训练包（打包定义 src/setup.py）
-cd external/unitree_rl_lab && ./unitree_rl_lab.sh -i   # 安装框架（如需重装）
 ```
 
 ## 10. 注意事项

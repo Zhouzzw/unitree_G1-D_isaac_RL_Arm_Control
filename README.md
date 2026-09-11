@@ -4,7 +4,8 @@
 [![Python](https://img.shields.io/badge/Python-3.11-green)](https://www.python.org/)
 [![Policy](https://img.shields.io/badge/Policy-ONNX%20%E2%86%92%20%E6%8E%A8%E7%90%86-orange)]()
 [![Hardware](https://img.shields.io/badge/Hardware-Unitree%20G1--D-red)](https://www.unitree.com/)
-[![Application](https://img.shields.io/badge/Application-%E9%AB%98%E9%80%9F%E6%94%B6%E8%B4%B9%E7%AB%99%E9%97%B8%E6%9C%BA%E2%80%94%E9%80%92%E5%8D%A1-teal)]()
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue)](./LICENSE)
+
 
 宇树 G1-D 人形机器人机械臂 **端到端强化学习到位控制** 工程：在 Isaac Lab 中用 rsl_rl PPO 训练 reaching 策略（GPU 物理引擎），导出 ONNX 后部署到机载 NX 真机，策略**直接输出关节增量**控制机械臂到位——**不依赖 OMPL / IK 传统运动规划**。应用于高速收费站闸机场景——机器人完成闸机卡片与车内用户的传递与拿取。
 
@@ -55,6 +56,8 @@ flowchart TD
 
 ## 快速开始
 
+> 📘 全新环境？先走 [依赖编译指南](docs/依赖编译指南.md)（从零构建：训练侧 IsaacLab / 云 4090 / 部署侧 ROS2 三条工具链）。
+>
 > ⚠️ **环境两套**：训练/评估在开发机（conda `env_isaaclab`，Python 3.11）；真机部署在 NX（Foxy，`-DG1_REAL_ROBOT=ON` 编译）。二者独立，勿混。
 
 ### 🧪 训练 / 评估（开发机）
@@ -199,6 +202,7 @@ G1D_Arm_isaac_RL_ws/
 
 | 文档 | 内容 |
 |------|------|
+| [docs/依赖编译指南.md](docs/依赖编译指南.md) | ⭐ **从零构建权威入口**：训练侧 IsaacLab / 云 4090 / 部署侧 ROS2 三条工具链 + DDS 一致性 + 坑速查 |
 | [src/g1_arm_controller_rl/README.md](src/g1_arm_controller_rl/README.md) | ⭐ **部署包深文档（15 章，单一数据源）**：架构 / 接口 / 球域契约 / 参数 / 工作流 / 初始化协议 / 真机测试链路 / 已知问题 |
 | [src/README.md](src/README.md) | 训练侧工作空间总览（训练/评估/云端/环境交付口径）+ 文档导航 |
 | [CLAUDE.md](CLAUDE.md) | 开发上下文基线：架构决策、话题参数表、USD 转换规则、云端训练手册 |

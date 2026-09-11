@@ -9,6 +9,7 @@
 | 文档 | 说明 |
 |------|------|
 | [PROGRESS.md](PROGRESS.md) | **开发进度日志 + Todo**（新对话先读这个 + 本文件） |
+| [docs/依赖编译指南.md](docs/依赖编译指南.md) | ⭐ **从零构建权威入口**：训练侧 IsaacLab / 云 4090 / 部署侧 ROS2 三条工具链 + DDS 一致性 + 坑速查 |
 | [docs/pitfalls_mujoco_to_isaac.md](docs/pitfalls_mujoco_to_isaac.md) | **迁移踩坑实录**（编译验证→训练跑通→可视化联调 ~26 坑 + eval 脚本 API 范式，五类+迁移推荐做法，同类项目必读） |
 | [docs/CONTEXT.md](docs/CONTEXT.md) | **术语表 + 决策记录**（grill 后填） |
 | [docs/RL_knowledge_base.md](docs/RL_knowledge_base.md) | **开源知识库**（调研纪要：参考实现/资产来源/待决问题） |
