@@ -92,6 +92,8 @@ python -c "import g1d_rl"                 # ✅ 纯包 import 通
 
 ## 四、遗留 & 下一步
 
+> ✅ 本节遗留已于 2026-08-22 起全部消化：G1DArm-Reach 编译验证 → 训练跑通 → 可视化联调全绿（见 PROGRESS.md 快照 / docs/pitfalls_mujoco_to_isaac.md）；CLAUDE.md 的 py3.10→3.11 与「已装毕」也已同步。
+
 - **唯一剩项**：等 ACT 训完释放 GPU → `isaaclab.sh -p` 拉起 Kit → 跑 `G1DArm-Reach` 核对 4 未验证点（ActionTerm/CommandTerm 接口、obs 段位、ImplicitActuatorCfg 列表、gym 注册触发）。
 - 顺带发现需更新 CLAUDE.md：py3.10→3.11；环境安装状态从「未装」→「已装毕」。
 

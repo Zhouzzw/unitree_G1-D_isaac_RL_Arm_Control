@@ -14,7 +14,8 @@
 
 ## 最近里程碑
 
-- **【2026-09-02】** 常量持位回退 + `/arm_move` Action 兼容接口真机跑通 —— 震颤自激修复回退到常量持位版并部署 NX；`/arm_move` action 真机可用（到位判定有待修，见「已知问题」）
+- **【2026-09-11】** `/arm_move` action **真实到位判定** + NX 真机复验通过 —— 由「时间窗假成功」改为 TF 真实位姿判定（位置<3cm 且姿态<5° 连续 3 拍，容差从 `deploy_contract` 注入）+ 执行超时 code=3；NX 真机 send_goal → result=0 实锤新判据
+- **【2026-09-02】** 常量持位回退 + `/arm_move` Action 兼容接口真机跑通 —— 震颤自激修复回退到常量持位版并部署 NX；`/arm_move` action 真机可用（到位判定后续 09-11 已改真实位姿）
 - **【2026-08-29】** 新基线模型 NX 真机部署验证通过 —— 云端 50k 训练 best 模型（iter 49600）导出 ONNX 上真机验证**效果好**；部署物四件套（onnx + 球域契约三脚本）MD5 全校验
 - **【2026-08-29】** 云端 50k 全量训练完成 + eval 新基线 —— **到位率 90.9% ≥ 90% 验收线**，课程 + 域随机化全程推进零 NaN
 
@@ -27,7 +28,7 @@
 3. **ONNX 导出一键部署** — best 模型 → ONNX（PyTorch 一致性 ~5e-5），部署契约（球域/观测/话题）单一来源 `deploy_contract.py`，杜绝 sim2real 口径漂移
 4. **NX 真机直接控制** — onnxruntime 推理 50Hz 输出 7 维 Δq → Unitree SDK2 DDS 下发电机；无规划节点，链路短
 5. **sim / real 双模式 + 安全层** — 目标球域过滤 + 关节硬限幅 + 命令限速（默认 3.0 rad/s）；停止走软停缓降失能，**不坠落**
-6. **Action 兼容接口** — `/arm_move` action 兼容上层既有调用习惯（内部转发 RL 链），真机已验证跑通
+6. **Action 兼容接口** — `/arm_move` action 兼容上层既有调用习惯（内部转发 RL 链）；到位 = TF 真实位姿连续 3 拍命中（位置<3cm 且姿态<5°），真机验证通过
 
 ---
 
@@ -81,12 +82,14 @@ python src/g1d_rl/deploy/policy_export.py
 ### 🦾 NX 真机部署（生产）
 
 ```bash
-# ── 开发机：编译真机版 + 同步部署物（onnx + 契约三脚本 + C++ 源码重编译）
+# ── 开发机：一键部署（本地处理 + rsync + NX real 编译全自动）────
+bash scripts/deploy_to_nx.sh
+
+# ── 手工等价（细节，通常不必）────────────────────────
 cd ~/G1D_Arm_isaac_RL_ws
-colcon build --packages-select g1_arm_controller_rl --cmake-args -DG1_REAL_ROBOT=ON
+colcon build --base-paths src/g1_arm_controller_rl --packages-select g1_arm_controller_rl   # 本机 sim 编校验
 scp models/g1d_arm_reach_policy.onnx g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/models/
-scp src/g1_arm_controller_rl/scripts/{deploy_contract,rl_policy_node,target_publisher}.py \
-    g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/g1_arm_controller_rl/scripts/
+scp -r src/g1_arm_controller_rl g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/
 
 # ── NX 端 ──
 ssh g1-robot
@@ -128,7 +131,7 @@ ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
 |------|------|------|
 | 机器人 | 宇树 G1-D 人形 | 双臂各 7-DOF + 腰部 + AGV 底盘；本工程控制**左臂 7 关节**（shoulder_pitch/roll/yaw, elbow, wrist_roll/pitch/yaw） |
 | 机载电脑 | Jetson Orin NX | 运行部署链全栈（rl_policy + robot_interface + action server） |
-| 部署链路 | onnx + 契约三脚本 scp 同步 | 换模型 = 换 onnx + 同步契约脚本，链路代码零改动 |
+| 部署链路 | scripts/deploy_to_nx.sh 一键同步（部署包+onnx → NX real 编译） | 换模型 = 重导出 onnx 后跑脚本，链路代码零改动 |
 
 ---
 
@@ -148,7 +151,7 @@ G1D_Arm_isaac_RL_ws/
 │       ├── scripts/             # deploy_contract.py / rl_policy_node.py / target_publisher.py
 │       ├── launch/ · action/ · urdf/ · config/ · src/ · meshes/
 ├── config/  models/             # 配置 / 策略产物（onnx + deploy_cfg.json）
-├── scripts/                     # train.sh / play.sh / eval_reach / 云端脚本
+├── scripts/                     # train.sh / play.sh / deploy_to_nx.sh（一键部署）/ 云端脚本
 ├── docs/                        # ADR / 术语表 / 踩坑实录（低频查阅）
 └── external/unitree_rl_lab/     # 参考框架（clone，不入库）
 ```
@@ -163,7 +166,7 @@ G1D_Arm_isaac_RL_ws/
 | 方向 | 话题 / Action | 类型 | 说明 |
 |------|---------------|------|------|
 | 订阅 | `/target_pose` | `geometry_msgs/PoseStamped` | **主接口**：目标位姿，frame_id = `torso_link`，X 前 / Y 左(左臂) / Z 上 |
-| Action | `/arm_move` | `g1_arm_controller_rl/ArmMove` | 兼容接口：goal → 转发 `/target_pose`，`result_code` 0=到位 / 1=规划超时 / 2=取消 |
+| Action | `/arm_move` | `g1_arm_controller_rl/ArmMove` | 兼容接口：goal → 转发 `/target_pose`；到位=TF 真实位姿连续 3 拍命中；`result_code` 0=到位 / 1=规划超时 / 2=取消 / 3=执行超时 |
 | 发布 | `/planned_joint_trajectory_L` | `trajectory_msgs/JointTrajectory` | 策略输出 2 点流式关节轨迹（当前位→目标位，50Hz） |
 | 发布 | `/joint_states` | `sensor_msgs/JointState` | 当前关节状态（7 关节，~50Hz） |
 | 服务 | `/soft_stop` | `std_srvs/SetBool` | 程序化软停（缓降 hang + 失能，~4s，**不坠落**） |
@@ -187,7 +190,7 @@ G1D_Arm_isaac_RL_ws/
 | Action 卡 `Waiting for an action server...` | DDS 域不一致：launch 与调用方终端必须同域同 RMW |
 | 手发抖 / 偶发震颤 | 见「已知问题」：已回退常量持位版；尚未根治则走策略侧到位冻结方向 |
 | 上电后发远目标动作怪异 | 先初始化准备位再发工作目标（手臂下垂 = 奇异起点） |
-| 训练 eval 到位率低 | 检查模型是否为 best（iter 49600）而非终点模型；ADR 0005 best 判据待实现 |
+| 训练 eval 到位率低 | 检查模型是否为 best（iter 49600）而非终点模型；ADR 0005 已实现（训练后 eval_select_best 自动挑 best），无手工判据 |
 | NX 报 `rclpy._rclpy` 找不到 | conda base py3.13 抢 python3 → `conda deactivate`（launch 已绝对路径免疫） |
 
 ---

@@ -23,7 +23,7 @@
 | **到位达标** | ✅ | eval 首位到位率 **90.9% ≥90% 验收线**（云端 50k 训练 best 模型） |
 | **真机部署** | ✅ | best 模型 ONNX 上 NX 真机验证通过、效果好；工作区外扩 `ws_pad_m 0.05` 固化 |
 | **课程 + 域随机化** | ✅ | ADR 0004：步数驱动 5 阶段课程 + DR 全家桶 |
-| **best 判据改造** | 🔴 待实现 | ADR 0005：训练中每 500 iter 跑 eval，eval reward 新高才存 best |
+| **best 判据改造** | ✅ | ADR 0005：训练后 Play-eval 全量挑选 best（成功率优先，eval_select_best.py） |
 | 高频连续跟踪 | ❌ | 单目标到位原子模型，非高频伺服（见部署包 §7.4） |
 
 ## 2. 技术栈
@@ -68,18 +68,18 @@ bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs
 
 ```
 src/g1d_rl/train/train.py  ──训练──▶  models/*.pt (best)
-                                       │  ADR 0005: 训练中每500 iter Play eval 判 best (待实现)
+                                       │  ADR 0005 ✅: 训练后 Play-eval 全量挑选 best（eval_select_best.py）
                                        ▼
 src/g1d_rl/deploy/policy_export.py ──导出──▶  models/g1d_arm_reach_policy.onnx (+deploy_cfg.json)
                                        │  PyTorch 一致性 ~5e-05
                                        ▼
-src/g1_arm_controller_rl ──部署──▶  NX 真机（onnx + 部署契约三脚本 scp 同步）
+src/g1_arm_controller_rl ──部署──▶  NX 真机（scripts/deploy_to_nx.sh 一键部署）
    scripts/deploy_contract.py  ─ 契约单一定义源（球域/obs/话题）
    scripts/rl_policy_node.py   ─ onnxruntime 推理 50Hz
    scripts/target_publisher.py ─ 目标下发调试
 ```
 
-> ⚠️ **换模型 = 换 onnx + 同步部署契约三脚本**（NX 侧脚本版本易旧，须 MD5 校验），链路代码零改动。
+> **换模型 = 重导出 onnx → `bash scripts/deploy_to_nx.sh`**（rsync 部署包+onnx → NX real 编译），链路代码零改动。
 > NX 部署细节见 `src/g1_arm_controller_rl/README.md`。
 
 ## 6. 云端 4090 训练（算力自由平台，可选高速路线）
@@ -106,7 +106,7 @@ nohup python src/g1d_rl/train/train.py --headless --task G1DArm-Reach \
 | eval 到位率 | **90.9%**（208 episodes，≥90% 验收线 ✅） |
 | mean 位置 / 姿态误差 | 4.34 cm（容差3）/ 9.05°（容差5） |
 | 到位步数 | 11.2 步 |
-| best 判据 | 🔴 ADR 0005 待实现（现为训练 reward 均值） |
+| best 判据 | ✅ ADR 0005 已实现：训练后 Play-eval 全量挑选（eval_select_best.py） |
 | 训练配置 | PPO：lr 1e-3，5 epochs×4 mini-batch，50k iter，save 100 |
 | 部署命令限速 | 3.0 rad/s（锚定实测增量语义，见部署包 README） |
 
@@ -149,7 +149,7 @@ cd external/unitree_rl_lab && ./unitree_rl_lab.sh -i   # 安装框架（如需�
 1. **本地 8GB 显存**：num_envs 按显存调整（冒烟 128 / 常用 512，勿贪大）
 2. **评估勿与训练并发**：双 Isaac Kit 抢内存会卡死（本机 15.6G RAM），等等训练完单跑
 3. **GUI 可视化套内存看门狗** `gui_guard.sh`（Kit GUI 曾抖死整机）
-4. **ADR 0005 未实现**：best 判据现仍为训练 reward 均值，实现前勿当最终 best 用
+4. **ADR 0005 已实现**：best = 训练后 Play-eval 全量挑选（eval_select_best.py），勿再手工按训练 reward 挑 best
 5. **`agent_cfg.resume` 默认 True 是续训临时值**，下轮从头训练前改回 False
 6. **开发背景只维护 CLAUDE.md / PROGRESS.md**，缺失信息以这两个为准
 

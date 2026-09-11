@@ -33,7 +33,8 @@ _Avoid_：欧拉角（有万向锁）、旋转矩阵
 _Avoid_：真机部署（sim2real 包含训练侧的对齐策略，部署只是执行侧的一部分）
 
 **域随机化（Domain Randomization, DR）**:
-训练期向物理参数/观测注入随机性与噪声，提升策略对真机差异的鲁棒性。首版不做（基础 reaching 全量复刻范围外），但术语与开关在配置中预留。
+训练期向物理参数/观测注入随机性与噪声，提升策略对真机差异的鲁棒性。**已实现**（ADR 0004，2026-08-27）：
+延迟/质量/PD 增益/摩擦/push 全家桶，训练全开 / Play 版旁路（eval 口径可复现）。
 
 **部署链路**:
 Isaac 训练 → ONNX 导出 → ROS2 节点（rl_policy_node）→ 真机/NX 执行的完整落地通道。第二里程碑范围。
@@ -43,3 +44,6 @@ Isaac 训练 → ONNX 导出 → ROS2 节点（rl_policy_node）→ 真机/NX �
 见 [docs/adr/](docs/adr/)：
 - [0001-基于-unitree_rl_lab-自建-manipulation.md](docs/adr/0001-基于-unitree_rl_lab-自建-manipulation.md)
 - [0002-资产复用参考项目-mesh.md](docs/adr/0002-资产复用参考项目-mesh.md)
+- [0003-球域目标采样.md](docs/adr/0003-球域目标采样.md)
+- [0004-课程与域随机化改造.md](docs/adr/0004-课程与域随机化改造.md)
+- [0005-best-model改用eval评估.md](docs/adr/0005-best-model改用eval评估.md)（已实现）

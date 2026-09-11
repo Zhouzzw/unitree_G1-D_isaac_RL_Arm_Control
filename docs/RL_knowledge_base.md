@@ -11,7 +11,7 @@
 - 因此本项目在 unitree_rl_lab 的 Isaac Lab 包结构基础上**自建 `tasks/manipulation/`**（骨架已搭好），
   复用其 ManagerBasedRLEnv 组织方式 + rsl_rl PPO 训练链路 + assets/robots 资产模式。
 - 训练入口需**自建**：官方 `scripts/rsl_rl/train.py` 的 task 过滤黑名单为 `"Unitree" in task_spec.id`，
-  无法发现 `G1DArm-*` 任务（**不要改 external 官方脚本**，见 PROGRESS.md 待办）。
+  无法发现 `G1DArm-*` 任务（**不改 external 官方脚本**；入口自建 `src/g1d_rl/train/train.py`，2026-08-22 已打通冒烟）。
 
 ### 1.2 机器人定义（已从参考项目确认）
 G1D 机械臂 = G1 人形机器人的**左臂**，作为单臂固定在 torso 上（`fix_base`），共 **7 自由度**：

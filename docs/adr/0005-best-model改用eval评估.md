@@ -83,7 +83,7 @@
   排行榜正常，挑出 best=49600（success 83.3% @ 20eps/8envs）→ 与人工/旧训练器挑的 best(49600) 一致。
 - 评估强化项（成功率优先 + 失败分箱 + 排行榜）随 eval_select_best 生效。
 
-## 待办（本次训练跑完后执行）
+## 实施（2026-09-05 已全部落地）
 
 - [x] 改造 `BestModelOnPolicyRunner`：~~`save()` 内按 eval_interval 触发 Play 版 eval~~ **实现改为训练后全量挑（见上）**
 - [x] 从 `eval_reach.py` 提取可复用的 eval 函数（Play cfg 加载 + 推理 + 平均 reward 计算）

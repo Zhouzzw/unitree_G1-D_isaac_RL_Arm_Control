@@ -35,7 +35,7 @@
 | 开发机源码 | `~/G1D_Arm_isaac_RL_ws/`（含 Isaac 训练侧 `src/g1d_rl` + 部署包 `src/g1_arm_controller_rl`） |
 | NX 部署目录 | `/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/`（ROS2 Foxy，真机；嵌套工作区） |
 | 默认模型（两机各一份） | `models/g1d_arm_reach_policy.onnx`（+ `models/g1d_arm_reach_policy_deploy_cfg.json`） |
-| 部署契约脚本（同步 NX） | `deploy_contract.py` / `rl_policy_node.py` / `target_publisher.py`（三脚本 + onnx 手动 scp 同步） |
+| 部署契约脚本（同步 NX） | `deploy_contract.py` / `rl_policy_node.py` / `target_publisher.py` / `smoke_action_arrival.py`（四脚本 + onnx + C++ 源码，一键 `scripts/deploy_to_nx.sh` 同步） |
 
 > ⚠️ **两套工作区 source 独立**：主工作区 `~/qs_arm_vision/` 与嵌套工作区 `G1D_Arm_isaac_RL_ws` 各自独立
 > source，包互不可见；launch NX 前必须 source 嵌套工作区的 `install/setup.bash`。
@@ -236,12 +236,10 @@ ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
 ### 8.2 NX 真机部署（生产）
 
 ```bash
-# ── 开发机：编译真机版 + 手动 scp 同步部署物（换模型/改代码后必做）
+# ── 开发机：一键部署脚本（本地 sim 编译校验 + rsync 部署物 + NX real 编译）──
+#    等价下面全部手工步骤，见 scripts/deploy_to_nx.sh
 cd ~/G1D_Arm_isaac_RL_ws
-colcon build --packages-select g1_arm_controller_rl --cmake-args -DG1_REAL_ROBOT=ON
-scp models/g1d_arm_reach_policy.onnx g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/models/
-scp src/g1_arm_controller_rl/scripts/{deploy_contract,rl_policy_node,target_publisher}.py \
-    g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/g1_arm_controller_rl/scripts/
+bash scripts/deploy_to_nx.sh
 
 # ── NX 端 ──
 ssh g1-robot

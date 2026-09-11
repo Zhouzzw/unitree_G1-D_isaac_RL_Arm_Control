@@ -148,8 +148,9 @@ nohup python src/g1d_rl/train/train.py --headless --task G1DArm-Reach --num_envs
 
 ---
 
-## 待办（下次续）
-- [ ] `patch_rsl_cfg2.tar.gz`（4 文件补丁）应**纳入项目脚本/文档**，避免每次手打
-- [ ] `train_cloud.sh` 应内置「rsl_rl 升级 + isaaclab_rl 补丁」步骤，做成真一键
-- [ ] 云端 2048 envs 全量训练尚未真正启动（今晚挂机未跑）
-- [ ] 确认 `model_best.pt` 续训路径在云端可用（`--load_run`/`--load_checkpoint`）
+## 实施状态（2026-08-29 起逐项落地）
+
+- [x] `patch_rsl_cfg2.tar.gz`（4 文件补丁）→ 已固化 `scripts/cloud_patch/` + `scripts/apply_cloud_patch.sh`，不再手打
+- [x] 一键初始化 → `scripts/init_cloud.sh`（自动补丁 + 装包 + 冒烟）；`train_cloud.sh` 专注训练启动
+- [x] 云端 2048 envs 全量训练 → 完整跑完（4096 envs × 49955 iter），eval 90.9% 达标
+- [x] 云端 `model_best.pt` 续训路径 → 08-29 定时关机后 Resume 衔接成功
