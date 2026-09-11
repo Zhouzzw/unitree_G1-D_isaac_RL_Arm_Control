@@ -95,12 +95,17 @@ conda deactivate                                                   # 防 conda p
 source ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/install/setup.bash  # 嵌套工作区 install
 ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=real
 
-# ① 先初始化准备位（必做！上电后手臂下垂奇异，直接发远目标轨迹质量差）
+# ① 调用topic发布手臂home位（建议做！上电后手臂下垂奇异，直接发远目标轨迹质量差）
 ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
   "{header: {frame_id: torso_link}, \
-   pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
+   pose: {position: {x: 0.25, y: 0.15, z: 0.05}, \
    orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}"
-# ② 到位后再发实际工作目标（单位四元数 = 手指朝前）
+   
+# ② 调用action控制手臂 到位后发实际工作目标（单位四元数 = 手指朝前）
+ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \  
+  "{target_pose: {header: {frame_id: torso_link}, \
+    pose: {position: {x: 0.25, y: 0.15, z: 0.05}, \
+    orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}}"
 ```
 
 > 📖 **消息接口 / 完整工作流 / 外部调用协议 / 已知问题见功能包 README 第 4、8、15 章**（见下文文档导航）。
