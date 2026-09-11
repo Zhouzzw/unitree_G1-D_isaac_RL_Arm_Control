@@ -149,7 +149,7 @@ bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs
 ## 开发注意
 
 - **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
-- **当前阶段状态**：需求已通过 grill 明确（基础 reaching，决策见 `docs/CONTEXT.md` + `docs/adr/`）；env_cfg/mdp 已按参考 config.py 全量填充；编译验证/训练入口已打通；GUI 可视化已验证；关节帧+驱动+双臂重合三大坑已修（FK PASS 0.034m、2env 分离零漂移、30iter 冒烟零 NaN、GUI 复验通过，见 PROGRESS 08-24 快照）。**🚀 阻塞全解除，主线=完整训练**：`train.sh --task G1DArm-Reach --num_envs 512 --max_iterations 50000` → eval 验收 ≥90%。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。
+- **当前阶段状态**：见本文件头部「当前状态」段（单一来源，避免双份维护漂移）。
 - **参考仓库不入库**：`external/` 可重克隆，改 frameworks 应回上游。
 - **许可约定**：本项目 Apache-2.0（根 `LICENSE`）。新增**第一方**源文件须在文件首加 `SPDX-License-Identifier: Apache-2.0`（shebang 脚本标在其后）；**上游衍生文件保留其原许可头，勿改标**（如 `scripts/cloud_patch/*.py` 源自 IsaacLab，为 BSD-3-Clause）。
 - **代码风格**：python 遵循 [pyproject.toml](src/g1d_rl/pyproject.toml) 的 isort/black + flake8 约定（对齐 unitree_rl_lab）。
