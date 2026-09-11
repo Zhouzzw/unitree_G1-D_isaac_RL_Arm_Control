@@ -47,6 +47,8 @@ find_package(trajectory_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_msgs REQUIRED)
 
 # ── Action 接口生成 ──
 find_package(rosidl_default_generators REQUIRED)
@@ -184,6 +186,8 @@ ament_target_dependencies(arm_move_action_server
   geometry_msgs
   trajectory_msgs
   sensor_msgs
+  tf2_ros
+  tf2_msgs
 )
 # 链接生成的 action 接口
 target_link_libraries(arm_move_action_server

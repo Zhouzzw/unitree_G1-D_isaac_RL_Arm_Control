@@ -10,7 +10,7 @@
 > | 末端参考点 | TCP = `left_dex1_1_base_link`（夹爪基座） | **`left_wrist_yaw_link` 本体原点**（训练 ee = body 原点，无 site 偏移） |
 > | 朝前四元数 | `(w=0.707, z=-0.707)`（q_base） | **`(w=1, x=0, y=0, z=0)` 单位四元数** |
 > | 规划 | Tesseract IK + OMPL | **无规划**，策略直接输出 Δq |
-> | 到位信号 | `/trajectory_completed`（真实执行完） | action 时间窗（🔴 待修真到位，见 §15） |
+> | 到位信号 | `/trajectory_completed`（真实执行完） | action 真实位姿到位判定（位置 3cm && 姿态 5° 连续 3 拍，TF 自算，见 §4.2） |
 
 ---
 
@@ -75,7 +75,7 @@
 |------|-----------|------|
 | `rl_policy_node` | `rl_policy_node`（Python） | **RL 策略核心**：订阅 `/target_pose` + `/joint_states` + TF，组 28 维 obs，ONNX 推理，发布 `/planned_joint_trajectory_L`（见 §4.1） |
 | `robot_interface_node` | `robot_interface_node`（C++） | 订阅 `/planned_joint_trajectory_L`，安全校验 + 插值到 50Hz，下发真机（DDS）或本机 sim，发布 `/joint_states` |
-| `arm_move_action_server` | `arm_move_action_server`（C++） | `/arm_move` Action 兼容层：goal → 转发 `/target_pose`，轮询判定到位（🔴 现为时间窗，见 §15） |
+| `arm_move_action_server` | `arm_move_action_server`（C++） | `/arm_move` Action 兼容层：goal → 转发 `/target_pose`，TF 取末端位姿对照目标判定真实到位（见 §4.2） |
 | `robot_state_publisher` | (标准组件) | URDF + `/joint_states` → TF 树（`torso_link` → 末端） |
 
 ## 3. 依赖 / 运行平台
@@ -108,18 +108,19 @@
 
 ### 4.2 Action：`/arm_move`
 
-> RL 链兼容接口：上层发 Action goal（目标位姿）→ server 转发到 `/target_pose` → 轮询判定完成。
-> 已有在途 goal 则 REJECT（不积压）。
-> **09-02 已真机跑通**（`/arm_move`，`g1_arm_controller_rl/action/ArmMove`）。
-> ⚠️ 到位判定 = **时间窗**（见 §15）：收到首帧轨迹 ≈0.5s 即返回，非真实位姿到位——上层若需
-> 「真到位」语义需等修到位判定。
+> RL 链兼容接口：上层发 Action goal（目标位姿）→ server 转发到 `/target_pose` → 策略执行 →
+> **真实位姿到位判定**：TF `torso_link←left_wrist_yaw_link` 取末端位姿，对照本 goal 目标，
+> 位置 <3cm && 姿态 <5°（对齐训练/eval 口径）**连续 3 拍**（20Hz 轮询 ≈150ms）才 succeed——
+> 单拍命中可能只是掠过容差球。已有在途 goal 则 REJECT（不积压）。
+> **09-02 已真机跑通**（`/arm_move`，`g1_arm_controller_rl/action/ArmMove`）；**09-11 到位判定由
+> 时间窗改为真实位姿检测**（本机冒烟 3 场景验证通过：到位 / 执行超时 / 策略未启动）。
 
 ```
 # Goal
 geometry_msgs/PoseStamped target_pose
 ---
 # Result
-uint8 result_code   # 0=SUCCESS / 1=规划超时 / 2=取消（当前实现，见 action/*.action）
+uint8 result_code   # 0=到位 / 1=策略未启动(规划超时) / 2=取消 / 3=执行超时未到位（见 action/*.action）
 ```
 
 ```bash
@@ -183,8 +184,12 @@ ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
 | `action_smooth` | double | `0.0` | 部署侧动作 EMA 低通 α（0=关默认；08-13 实证治不了到位发散，只平滑小颤振，且加相位滞后。如需二次平滑 0.7~0.9） |
 | `velocity_scale_enable` | bool | `false` | 低速测试：超速轨迹等比缩放而非拒绝 |
 | `model_path` | string | 自动探测 | RL 策略 ONNX 路径（自动探测 开发机/NX 两处路径，可取到的那份；可 `:=` 覆盖） |
-| `exec_buffer_s` | double | `0.5` | Action 到位缓冲时间（s） |
-| `planning_timeout` | double | `10.0` | 兼容旧 launch 参数（RL 部署不用） |
+| `exec_timeout_s` | double | `10.0` | 策略启动后多久仍未到位即 abort（训练 episode 8s，留起始收敛余量） |
+| `settle_ticks` | int | `3` | 到位需连续命中的拍数（20Hz 轮询，3 拍≈150ms）——防单拍掠过容差球被误判到位 |
+| `planning_timeout` | double | `10.0` | 策略启动超时（策略未运行 / 目标超出训练球域被丢弃时 abort） |
+
+> 到位容差（`pos_tol_m` / `orient_tol_rad`）与坐标系名（`torso_frame` / `ee_frame`）由 launch 从
+> `scripts/deploy_contract.py` 注入（权威单一来源），非 launch 参数；裸跑 action server 时用节点默认值兜底。
 
 ## 6. 关节映射与命令语义（真机 DDS）
 
@@ -216,7 +221,9 @@ CRC32（多项式 0x04c11db7）+ 全 35 关节 `mode=1` 锁定 + `rt/lowcmd` **5
 
 ```bash
 cd ~/G1D_Arm_isaac_RL_ws
-colcon build --packages-select g1_arm_controller_rl     # 默认 sim 模式
+colcon build --base-paths src/g1_arm_controller_rl     # 默认 sim 模式
+# ⚠️ 必须 --base-paths 显式指向：src/setup.py(g1d_rl) 让 colcon 把 src/ 当包根、不再递归，
+#    不带会「ignoring unknown package」静默跳过（NX 嵌套 ws 无该 setup.py，不受影响）
 source install/setup.bash
 ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=sim
 # 发目标（另开终端，RMW 必须 CycloneDDS + 同域）
@@ -391,7 +398,7 @@ ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
    pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
    orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}"
 
-# 方式B：Action 控制（等到位返回 result_code；0=到位 / 1=规划超时 / 2=取消）
+# 方式B：Action 控制（等到位返回 result_code；0=到位 / 1=策略未启动 / 2=取消 / 3=执行超时）
 ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
   "{target_pose: {header: {frame_id: torso_link}, \
    pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
@@ -448,11 +455,6 @@ ros2 service call /soft_stop std_srvs/srv/SetBool "{data: true}"
   本项目为「实测位锚定 + 无冻结」→ **根治方向 = 策略侧到位冻结**（rl_policy_node.py 移植
   `target_freeze_enable`，冻结 q_cmd 给伺服恒定目标）。
   🔴 待办：先验证常量持位是否回到「少量偶发、不渐强」；若仍震再上策略侧到位冻结。
-- **action 到位判定不准确（09-02 新增，假成功）**：`/arm_move` 的「到位」目前是**时间窗**判定——
-  收到首帧 `/planned_joint_trajectory_L` 后约 0.5s（traj_Dur 0.02 + exec_buffer 0.5）即 `result=0`，
-  **不校验末端是否真到 3cm/5°**。文件头注释声称「真实位姿 2cm+5° 检测」但未实现。
-  🔴 待办：在 action server 订阅 `/joint_states` + TF 算末端 vs 目标误差（pos<3cm && orient<5°，对齐训练/eval 口径）再判到位，弃时间窗；改后同步 NX 重建。
-- **ADR 0005 best 判据待实现（训练侧）**：best model 改训练中每 500 iter 跑 Play eval，eval 新高才存 best（现为训练 reward 均值判据）。
 
 ---
 

@@ -1,15 +1,16 @@
 # G1-D手臂动作 — 单个目标移动到位
 #
 # 发送一个 Goal，action server 自动:
-#   1. 控制机械臂以规划好的轨迹运动到 target_pose
-#   2. 超时或取消时安全停止
+#   1. 转发目标给 RL 策略，由策略端到端控制机械臂运动到 target_pose
+#   2. 真实位姿到位（位置 3cm + 姿态 5° 连续 3 拍）才返回成功
+#   3. 策略未启动 / 执行超时 / 取消时安全返回
 
 
 # ---- Goal ----
 geometry_msgs/PoseStamped target_pose #目标位置
 ---
 # ---- Result ----
-uint8 result_code  # 0=到位 1=规划超时 2=取消
+uint8 result_code  # 0=到位 1=策略未启动(规划超时) 2=取消 3=执行超时未到位
 ---
 # ---- Feedback ----
 float64 placeholder

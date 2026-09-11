@@ -28,6 +28,7 @@ from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 import os
+import sys
 
 
 def _resolve_default_model_path() -> str:
@@ -57,6 +58,11 @@ def generate_launch_description():
     with open(urdf_path, 'r') as f:
         robot_description = f.read()
 
+    # 到位判据（容差）与坐标系名的权威源 = deploy_contract.py（训练/部署单一定义源，
+    # scripts/ 随包装到 share 下）。注入给 action server，避免在 C++ 里另存一份漂移。
+    sys.path.insert(0, os.path.join(pkg_controller, 'scripts'))
+    import deploy_contract as dc
+
     # ── 参数 ──
     arm_side               = LaunchConfiguration('arm_side',                default='left')
     robot_mode             = LaunchConfiguration('robot_mode',              default='real')
@@ -65,7 +71,8 @@ def generate_launch_description():
     action_smooth          = LaunchConfiguration('action_smooth',           default='0.0')
     ws_pad                 = LaunchConfiguration('ws_pad_m',                default='0.05')
     velocity_scale_enable  = LaunchConfiguration('velocity_scale_enable',   default='false')
-    exec_buffer            = LaunchConfiguration('exec_buffer_s',           default='0.5')
+    exec_timeout           = LaunchConfiguration('exec_timeout_s',          default='10.0')
+    settle_ticks           = LaunchConfiguration('settle_ticks',            default='3')
     planning_timeout       = LaunchConfiguration('planning_timeout',        default='10.0')
     model_path             = LaunchConfiguration('model_path',
                                default=_resolve_default_model_path())
@@ -101,13 +108,19 @@ def generate_launch_description():
         'velocity_scale_enable', default_value='false',
         description='低速测试: 超速轨迹等比缩放而非拒绝（true 时生效）')
 
-    declare_exec_buffer = DeclareLaunchArgument(
-        'exec_buffer_s', default_value='0.5',
-        description='Action 到位缓冲时间(s)')
+    declare_exec_timeout = DeclareLaunchArgument(
+        'exec_timeout_s', default_value='10.0',
+        description='执行超时(s)：策略启动后多久仍未到位即 abort（训练 episode 8s，'
+                    '留余量给起始段收敛）')
+
+    declare_settle_ticks = DeclareLaunchArgument(
+        'settle_ticks', default_value='3',
+        description='到位需连续命中的拍数（20Hz 轮询，3 拍≈150ms）——防单拍掠过容差球'
+                    '被误判到位')
 
     declare_planning_timeout = DeclareLaunchArgument(
         'planning_timeout', default_value='10.0',
-        description='规划超时（RL 部署保留参数，兼容旧 launch 调用）')
+        description='策略启动超时（策略未运行 / 目标超出训练球域被丢弃时 abort）')
 
     declare_model_path = DeclareLaunchArgument(
         'model_path', default_value=_resolve_default_model_path(),
@@ -146,6 +159,8 @@ def generate_launch_description():
     )
 
     # ── 3. arm_move_action_server（Action 编排层）──
+    # 到位判定 = 策略启动后，TF 取末端位姿对照本 goal 目标，连续 settle_ticks 拍
+    # 落在 pos_tol/orient_tol 内才 succeed（判据与坐标系从 deploy_contract 注入）
     action_server = Node(
         package='g1_arm_controller_rl',
         executable='arm_move_action_server',
@@ -153,7 +168,12 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'planning_timeout': planning_timeout,
-            'exec_buffer_s': exec_buffer,
+            'exec_timeout_s': exec_timeout,
+            'settle_ticks': settle_ticks,
+            'pos_tol_m': dc.POS_TOL_M,
+            'orient_tol_rad': dc.ORIENT_TOL_RAD,
+            'torso_frame': dc.TORSO_FRAME,
+            'ee_frame': dc.EE_FRAME,
         }],
     )
 
@@ -185,7 +205,8 @@ def generate_launch_description():
         declare_vel_limit,
         declare_action_smooth,
         declare_velocity_scale,
-        declare_exec_buffer,
+        declare_exec_timeout,
+        declare_settle_ticks,
         declare_planning_timeout,
         declare_model_path,
         declare_robot_mode,

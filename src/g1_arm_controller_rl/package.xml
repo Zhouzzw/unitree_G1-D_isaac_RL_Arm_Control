@@ -25,6 +25,9 @@
   <depend>sensor_msgs</depend>
   <depend>std_srvs</depend>
   <depend>yaml-cpp</depend>
+  <!-- arm_move_action_server 用 TF 算末端到位误差（torso<-ee，与 rl_policy 同一条变换） -->
+  <depend>tf2_ros</depend>
+  <depend>tf2_msgs</depend>
 
   <!-- launch 用 robot_state_publisher 广播 TF（torso<-ee，rl_policy 依赖） -->
   <exec_depend>robot_state_publisher</exec_depend>
