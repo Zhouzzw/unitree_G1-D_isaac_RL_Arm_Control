@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """G1DArm-Reach obs NaN 诊断（isaaclab.sh -p 拉起 Kit 运行）。
 
 打印 reset 后 obs 各段 + 物理量 + 命令的 NaN/min/max，定位训练 check_nan 报错来源。

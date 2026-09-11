@@ -11,9 +11,9 @@
 - [~] **slamware 域冲突观察项** —— NX 常驻 Slamware 视觉栈(root+FastRTPS+domain 0)的异构 SPDP 与 CycloneDDS 同域互操作；launch 实测未崩但裸测 domain 0 崩过(gdb 实锤 libddsc 解析崩)。常开场景偶发段错误**先查 Slamware** 是否换 domain/RMW；再现则隔离域或协调
 
 ## P3 技术债 / 工程化（开源维护）
-- [ ] **源码补 Apache-2.0 SPDX 头** —— 已加根 LICENSE；源码 40+ 文件未逐个加头。Apache 建议在主要源文件带许可证标记。**待评估**：diff 量、是否所有文件都要
-- [ ] **`package.xml` maintainer email 占位符替换** —— `dev@example.com` 换成真实维护者（开源前必做）
-- [ ] **`src/README.md` 末尾「环境交付口径」核对** —— 与新 `docs/依赖编译指南.md` 是否冗余/冲突
+- [x] **源码补 Apache-2.0 SPDX 头** —— 62 个第一方源文件已加 `SPDX-License-Identifier: Apache-2.0`（.py/.cpp/.hpp/.sh/CMakeLists；shebang 脚本标在其后）。**上游衍生文件保持原样**：`scripts/cloud_patch/*.py`（5 个，IsaacLab BSD-3-Clause）未改动
+- [x] **`package.xml` maintainer email 占位符替换** —— 已改 `2661762781@qq.com`
+- [x] **`src/README.md` 末尾「环境交付口径」核对** —— 已完成：§9 收敛为「从零重装走 docs/依赖编译指南.md」指针，安装命令块去重，无冗余冲突
 
 ## P4 远期 / 调研
 - [-] **docker/dev 容器** —— 已否决（YAGNI）：本依赖走 conda + 云平台镜像，无重复建环境需求，不预支

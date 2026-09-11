@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 动作空间：Δq 关节位置增量（决策 9，忠实复刻参考项目）。
 

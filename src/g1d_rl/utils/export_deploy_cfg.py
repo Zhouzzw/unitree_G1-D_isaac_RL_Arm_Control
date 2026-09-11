@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 部署配置导出（对齐 unitree_rl_lab/utils/export_deploy_cfg.py 的作用）。
 

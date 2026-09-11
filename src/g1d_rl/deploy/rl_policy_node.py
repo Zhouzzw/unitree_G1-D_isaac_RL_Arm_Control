@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """G1DArm-Reach RL 策略 ROS2 节点（Python 版，onnxruntime 推理）。
 
 复刻老项目 rl_policy_node_py.py / rl_policy_node.cpp 的链路骨架，

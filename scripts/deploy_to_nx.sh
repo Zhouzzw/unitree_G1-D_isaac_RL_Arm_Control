@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
 # ============================================================
 # deploy_to_nx.sh — 一键部署 G1D_Arm_isaac_RL_ws 部署物到 NX 并编译
 #

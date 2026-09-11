@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """逐帧诊断：隐式驱动的 pos_target 漂移来源（headless）。
 
 现象：check_arm_pose 显示零 action 下 elbow 甩到 0.876 rad，pos_target 漂到 0.699，

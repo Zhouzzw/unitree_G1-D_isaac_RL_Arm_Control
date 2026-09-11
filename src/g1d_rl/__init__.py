@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """G1D 机械臂 Isaac Lab 环境包。
 
 参照 unitree_rl_lab（https://github.com/unitreerobotics/unitree_rl_lab）的组织方式：

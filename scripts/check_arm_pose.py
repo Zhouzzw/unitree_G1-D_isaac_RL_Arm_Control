@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """校验单臂 USD 关节帧：sim 实测 link 世界坐标 vs XML 零位 FK 期望值（headless）。
 
 背景：8-22 现形关节帧 bug（joint prim 缺 localPos0/Rot0 → PhysX FK 把 link 全

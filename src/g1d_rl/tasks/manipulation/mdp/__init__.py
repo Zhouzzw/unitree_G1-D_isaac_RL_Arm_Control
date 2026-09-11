@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 mdp (Markov Decision Process) 组件：动作 / 观测 / 奖励 / 终止 / 事件 / 命令。
 

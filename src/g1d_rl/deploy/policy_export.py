@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """rsl_rl 策略导出 ONNX + 部署契约 json（训练机 env_isaaclab 内运行，无需启动 Kit）。
 
 与老项目 src/deploy/export_onnx.py 同思路（SB3 包装确定性 actor），适配 rsl-rl>=5：

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """训练完一次性 Play-eval 挑选 best（ADR 0005 最小落地）。
 
 在给定 run 目录下遍历全部 model_*.pt（数值排序），逐个用 Play 版干净配置评估，

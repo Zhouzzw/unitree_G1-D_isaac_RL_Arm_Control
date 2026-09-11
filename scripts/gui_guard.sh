@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # 内存看门狗：在独立会话中启动目标命令，MemAvailable 低于阈值时整组击杀。
 # 背景：本机 15.6GB RAM + 2GB swap，Kit GUI 首次着色器编译曾把整机抖到强制重启
 # （2026-08-22，详见 PROGRESS.md）。所有带窗口的 Isaac Lab 启动都应套本脚本。

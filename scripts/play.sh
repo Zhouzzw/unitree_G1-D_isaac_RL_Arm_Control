@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # G1D Isaac RL 回放/评估入口（自建 eval_reach.py，跑首版验收指标）。
 #   回放可视化：暂用 --num_envs 小批量 + 弹出窗口（去掉 --headless）。
 #   验收评估：bash scripts/play.sh --headless --num_episodes 200

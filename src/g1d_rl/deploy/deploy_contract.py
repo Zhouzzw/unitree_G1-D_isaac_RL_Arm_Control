@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """部署契约（deploy contract）— 训练/部署两侧必须逐位一致的固定常量与组拼逻辑。
 
 单一定义源：ROS2 节点 / ONNX 导出 / 复刻验证测试全部 import 本文件，

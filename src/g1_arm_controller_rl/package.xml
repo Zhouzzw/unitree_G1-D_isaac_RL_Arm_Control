@@ -10,7 +10,7 @@
     OMPL 规划已移除，由 RL 策略端到端控制替代。
   </description>
 
-  <maintainer email="dev@example.com">G1-D Team</maintainer>
+  <maintainer email="2661762781@qq.com">G1-D Team</maintainer>
   <license>Apache-2.0</license>
 
   <!-- ── 编译依赖 ── -->

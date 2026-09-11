@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # ============================================================
 # apply_cloud_patch.sh — 云端 IsaacLab rsl_rl 配置 API 补丁
 #

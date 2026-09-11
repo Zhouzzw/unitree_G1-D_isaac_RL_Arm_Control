@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """G1D 机械臂 reaching 任务注册（gym.register）。
 
 任务名：G1DArm-Reach（单臂末端到位，决策 1 首版唯一任务）。

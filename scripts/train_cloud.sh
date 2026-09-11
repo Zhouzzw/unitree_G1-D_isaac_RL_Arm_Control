@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # ============================================================
 # train_cloud.sh — G1D Isaac RL 云端 4090 全量训练脚本
 #

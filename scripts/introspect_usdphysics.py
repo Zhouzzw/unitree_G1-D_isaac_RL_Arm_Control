@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """内省 UsdPhysics Joint API，确认 FixedJoint 的正确创建方式（一次冷启动锁定）。"""
 from isaaclab.app import AppLauncher
 import argparse

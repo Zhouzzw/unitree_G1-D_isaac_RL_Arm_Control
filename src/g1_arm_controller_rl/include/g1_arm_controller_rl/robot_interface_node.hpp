@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================
 // robot_interface_node.hpp — 机械臂执行接口节点（头文件）
 //

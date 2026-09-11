@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Installation script for the 'g1d_rl' python package.
 
 G1D 单臂机械臂 Isaac Lab RL 环境包。

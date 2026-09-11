@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """在裸 python 里加载 pxr（独立于 Kit）检查 USD 内容，定位 joint/rigid body 结构问题。
 
 用法：

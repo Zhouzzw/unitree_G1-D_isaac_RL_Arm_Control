@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """G1DArm-Reach 编译验证脚本（isaaclab.sh -p 拉起 Kit 运行）。
 
 三步逐步验证，每步有 clear marker，失败也能定位到具体环节：

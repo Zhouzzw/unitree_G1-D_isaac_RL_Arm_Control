@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """arm_move_action_server 到位判定冒烟（开发机 sim，最小可运行检查）。
 
 全程用假 /joint_states（臂不动）+ robot_state_publisher 提供 TF，验证 action 三种结果：

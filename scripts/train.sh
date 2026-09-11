@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # G1D Isaac RL 训练入口（自建 train.py，绕过 external 的 Unitree-* 任务白名单）。
 # 用法：
 #   bash scripts/train.sh --task G1DArm-Reach              # 训练（headless）

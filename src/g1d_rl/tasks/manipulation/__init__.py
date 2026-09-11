@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 操控（manipulation）任务域：G1D 机械臂单臂任务。
 

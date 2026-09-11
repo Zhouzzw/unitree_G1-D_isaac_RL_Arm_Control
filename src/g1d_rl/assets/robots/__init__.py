@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 G1D 机械臂资产配置（URDF/USD + ArticulationCfg）。
 

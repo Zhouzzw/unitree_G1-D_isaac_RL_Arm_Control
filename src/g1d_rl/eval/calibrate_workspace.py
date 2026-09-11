@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """G1D 单臂工作空间 IK 校准（纯运动学：解析 FK + DLS 逆解，免 Kit 免场景）。
 
 动机：盒采样远角距肩 0.586m > 臂展 0.41m 物理不可达（71% 到位率统计失真），

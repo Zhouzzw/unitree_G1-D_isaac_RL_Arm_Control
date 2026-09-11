@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 目标位姿命令（决策 8/13/14 采样语义，忠实复刻参考项目 _sample_goal）。
 

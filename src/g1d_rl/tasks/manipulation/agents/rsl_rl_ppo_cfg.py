@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 rsl_rl PPO 超参配置（对齐官方 isaaclab_tasks manager_based 的 rsl_rl_ppo_cfg.py 新格式）。
 

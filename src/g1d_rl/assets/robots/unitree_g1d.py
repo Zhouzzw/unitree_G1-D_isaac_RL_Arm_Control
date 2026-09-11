@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 G1D 机械臂（G1 人形左臂，单臂，fix_base）资产配置。
 

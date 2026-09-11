@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 奖励（决策 13，8 项，权重对齐参考项目 config.py）：
     位置误差² (w=-1.0) / 姿态误差² (w=-0.3) / 动作惩罚 mean(act²) (w=-0.01)

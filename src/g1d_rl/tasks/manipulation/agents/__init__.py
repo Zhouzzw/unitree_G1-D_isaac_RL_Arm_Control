@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 rsl_rl PPO 超参配置（对齐 unitree_rl_lab 的 agents/rsl_rl_ppo_cfg.py）。
 

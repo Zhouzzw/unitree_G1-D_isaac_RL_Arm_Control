@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """诊断/验证用（非生产）：校验目标红球 world 位姿 == 采样命令目标 world 位姿。
 
 8-25 修复 GUI 红球钉死 bug 的反馈回路：

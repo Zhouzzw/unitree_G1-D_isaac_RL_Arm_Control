@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """把参考 g1_left_arm.xml + 11 个 STL 装配成单臂 USD（Isaac Lab 资产）。
 
 状态（2026-08-22）：✅ **已验证现役 v1 生成器**——M1/M2/M3 编译验证全绿 + 30iter 训练冒烟通过

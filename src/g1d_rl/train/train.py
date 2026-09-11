@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """G1D reaching 训练入口（自建，绕过 external train.py 的 Unitree-* 白名单）。
 
 移植自 external/unitree_rl_lab/scripts/rsl_rl/train.py，仅差异：

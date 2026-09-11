@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 事件（随机化）：关节初始化 + DR 全家桶 + push 力矩冲量（ADR 0004）。
 

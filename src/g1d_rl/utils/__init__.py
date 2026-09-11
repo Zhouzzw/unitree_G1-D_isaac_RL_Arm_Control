@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 工具函数占位：导出部署配置、解析等。
 

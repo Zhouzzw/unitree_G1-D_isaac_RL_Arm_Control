@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 # ============================================================
 # real_robot.launch.py - NX 真机控制启动文件（Isaac RL 部署链）
 #

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 G1DArm-Reach 任务环境配置（基础 reaching + 课程/DR 改造 ADR 0004）。
 

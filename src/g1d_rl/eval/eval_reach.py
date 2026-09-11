@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """G1D reaching 评估束（首版验收指标，决策 1：模拟内收敛 + 首次成功率 90%+）。
 
 加载已训练 policy，在随机采样目标上评估到位判据（决策 13）：

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # 在裸 python 里启用 pxr（独立于 Kit 冷启动）—— source 后即可 import pxr。
 # 用法: source scripts/usd_env.sh   （完成后 conda env 不切换，直接用 `python ...`）
 

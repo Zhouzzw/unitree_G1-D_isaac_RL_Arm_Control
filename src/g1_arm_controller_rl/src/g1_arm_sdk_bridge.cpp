@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================
 // g1_arm_sdk_bridge.cpp — G1ArmSdkBridge 实现（独立编译单元）
 //

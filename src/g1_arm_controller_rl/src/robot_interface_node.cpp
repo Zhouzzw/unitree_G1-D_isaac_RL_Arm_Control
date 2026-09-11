@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // ============================================================
 // robot_interface_node.cpp — 执行接口节点（Isaac RL 部署链）
 //

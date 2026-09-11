@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 观测（决策 12 四元数化，28 维，顺序对齐参考项目 _get_obs）：
     q_norm(7) + dq(7) + ee_pos(3) + ee_quat(4) + goal_pos(3) + goal_quat(4)

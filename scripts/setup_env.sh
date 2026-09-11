@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # G1D Isaac 环境安装脚本（骨架占位）。
 # 实际安装步骤以 external/unitree_rl_lab/README.md 为准（首次需手动装 Isaac Lab）。
 set -e

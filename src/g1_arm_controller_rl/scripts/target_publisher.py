@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """目标位姿发布器（台架联调 rl_policy_node 用，模拟上游 ArmMove action server）。
 
 发布 /target_pose（PoseStamped，torso 系），三种模式：

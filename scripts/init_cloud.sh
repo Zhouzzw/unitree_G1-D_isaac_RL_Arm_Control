@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # ============================================================
 # init_cloud.sh — G1D Isaac RL 云端 4090 初始化脚本
 #

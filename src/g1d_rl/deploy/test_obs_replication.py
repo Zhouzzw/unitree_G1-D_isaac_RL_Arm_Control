@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """部署 obs 组拼 vs 训练环境一致性验证（sim2real 链路守门员）。
 
 对活环境（Isaac headless）逐步校验三件事：

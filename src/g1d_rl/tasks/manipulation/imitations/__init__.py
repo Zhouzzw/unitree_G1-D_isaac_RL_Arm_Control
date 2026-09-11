@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """
 imitations（行为克隆/模仿参考）占位。
 
