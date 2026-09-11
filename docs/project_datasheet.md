@@ -1,6 +1,6 @@
 # G1D 单臂 Reaching 强化学习项目工程总览
 
-> 文档版本：2026-09-07
+> 文档版本：2026-09-11
 >
 > 数据口径：以仓库当前代码、ADR、校准报告、训练健康记录和已记录实验结果为准。正文中的 `[待补充]` 表示仓库没有可核验数据，不使用典型值替代。
 
@@ -150,7 +150,7 @@ IK 校准报告（`docs/workspace_calibration.md`）：31434 个位置栅格点�
 
 ≥90% 基线定义：Play cfg、首次成功率、每个 episode 内首次达到 `位置<3cm 且姿态<5°` 即成功；200 episodes 的历史基线为 2026-08-29 记录的 90.9%。
 
-best 选择已按 ADR 0005 改为训练后独立执行 `eval_select_best.py`：遍历 `model_*.pt`，以 Play 评估成功率优先、mean reward 并列决胜，复制最优 checkpoint 为 `model_best.pt`。
+best 选择按 ADR 0005 由训练后独立执行 `eval_select_best.py` 完成：遍历 `model_*.pt`，以 Play 评估成功率优先、mean reward 并列决胜，复制最优 checkpoint 为 `model_best.pt`。
 
 ## 4. Sim2Real 策略
 
@@ -175,7 +175,6 @@ best 选择已按 ADR 0005 改为训练后独立执行 `eval_select_best.py`：�
 - 未实现电机电流/力矩反馈闭环，策略输入只有关节位置、速度、末端位姿和目标位姿。
 - 未实现温度随时间变化、电池电压、网络抖动、丢包或 DDS 队列拥塞的随机模型。
 - 当前目标为静态或课程跳变目标，不是连续动态目标跟踪。
-- 真机 action 到位判定已由轨迹时间窗改为 TF 真实位姿误差闭环（位置<3cm 且姿态<5° 连续 3 拍，2026-09-11 NX 真机验证通过）。
 
 ### 4.3 Play 与部署口径对齐
 
@@ -185,7 +184,7 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 
 ## 5. 部署链路
 
-当前仓库没有 KDL/wdls 笛卡尔求解器，也没有在线 IK 层。`calibrate_workspace.py` 中的 DLS 仅用于离线工作空间校准。实际部署为关节空间 Δq 流式控制和位置模式 PD。
+当前仓库没有 KDL/wdls 笛卡尔求解器，也没有在线 IK 层。`calibrate_workspace.py` 中的 DLS 仅用于离线工作空间校准。实际部署为关节空间 Δq 流式控制和位置模式 PD。部署物同步与真机编译由 `scripts/deploy_to_nx.sh` 一键完成（本地 sim 编译 → rsync 部署包+onnx → NX real 编译）。
 
 | 步骤 | 数据流/处理 | 频率与延迟量级 |
 |---|---|---|
@@ -199,6 +198,19 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 | 8. 执行层处理 | `robot_interface_node` 校验、插值、缓存；RL 2 点快照旁路传统速度硬拒绝 | 控制定时器 50Hz；插值点按控制频率生成。 |
 | 9. 电机下发 | real 模式 `G1ArmSdkBridge` 通过 Unitree SDK CycloneDDS 写 `rt/lowcmd`，位置模式 `q` + 分级 kp/kd，其他关节锁定 | 50Hz；DDS/电机链路实际端到端延迟 `[待补充]`。 |
 | 10. 状态回传 | 读取 `rt/lowstate`，发布关节状态，供下一次策略观测 | 约 50Hz；丢失新状态时跳过本次发布。 |
+
+### 5.1 Action 接口（`/arm_move`）
+
+上层可通过 `g1_arm_controller_rl/ArmMove` Action 下发到位目标，节点内部转发到 `/target_pose` 主接口，语义与直接发布一致。
+
+| 项 | 说明 |
+|---|---|
+| goal | `target_pose: PoseStamped`，`frame_id=torso_link`；position/orientation 描述 `left_wrist_yaw_link` 本体原点位姿（单位四元数，朝前=w=1） |
+| 到位判定 | 订阅 `/tf` `/tf_static`，自算 `torso_link←left_wrist_yaw_link` 末端位姿 vs 本 goal 目标：**位置 `<3cm` 且姿态 `<5°`（`2·acos\|dot\|`，非单位四元数归一化兜底）连续 3 拍命中**（20Hz 轮询 ≈150ms）才返回成功 |
+| 容差注入 | `pos_tol_m` / `orient_tol_rad` / `torso_frame` / `ee_frame` 由 launch 从 `deploy_contract.py` 注入（单一来源，与训练 `success_bonus`、`eval_reach` 同口径） |
+| `result_code` | `0` 到位 / `1` 规划超时（策略未启动）/ `2` 取消 / `3` 执行超时（策略已启动但超时未到位） |
+| 口径差异 | 真机「连续 3 拍」与 eval「episode 内首命中即成功」的差异是有意设计：eval 统计成功率，真机防单拍掠过容差球误判 |
+| 验证 | 本机 sim 冒烟：T1 同位置→SUCCESS / T2 超容差→EXEC_TIMEOUT / T3 无轨迹→PLANNING_TIMEOUT；NX 真机 `send_goal` → `result=0`（2026-09-11） |
 
 执行层还包含 soft stop：启动时在使能前标定自然下垂 hang 位；SIGINT 时以 0.5rad/s 上限缓降，随后约 2s 将 weight 从 1 降到 0。该功能是安全退出链路，不是 reaching 控制器。
 
@@ -228,7 +240,7 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 | 部署模拟链路 | 7154 条轨迹，零拒绝 | 2026-08-25 本机 sim 冒烟；不是 NX 真机成功率。 |
 | NX 真机到位率 | `[待补充]` | 当前记录为定性“效果好/验证通过”，没有统计 episode 数和成功率。 |
 | NX 真机端到端延迟 | `[待补充]` | 仓库没有可核验测量。 |
-| action 真实到位确认率 | `[待补充]` | action server 已按 TF 真实位姿判到位（连续 3 拍）；真机到位率统计数据仍待补充。 |
+| action 真实到位判定 | NX 真机 `send_goal` → `result=0`（2026-09-11） | TF 真实位姿（位置<3cm 且姿态<5° 连续 3 拍）+ 执行超时 code=3；统计到位率仍 `[待补充]`。 |
 
 量化结果中的本地 512 env 训练、云端 4096 env 训练、Play 评估和真机验证属于不同实验/阶段，不能直接将其吞吐或 reward 混为同一条曲线。
 
@@ -280,7 +292,7 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 | NX action 类型支持失败 | conda Python 3.13 污染了 Foxy Python 3.8 的 rosidl 产物路径 | 在干净 Foxy 环境全量重建，确保生成物进入 Python 3.8 site-packages。 |
 | 真机低速动作抬不起臂 | 实测增量锚定语义下 `v_lim×dt` 是伺服跟踪误差；1.2rad/s 力矩不足 | 将部署默认限速改为 3.0rad/s；这是部署侧实证调参，不改变训练 `dq_max`。 |
 | 训练 reward 判 best 与真实能力不一致 | 训练 reward 受课程/DR 干扰 | 删除训练侧 `BestModelOnPolicyRunner`，改为训练后 Play-eval 选 best。 |
-| action 成功返回过早 | 曾以首个轨迹时间窗加 buffer 判断完成，无 joint_states/TF 误差校验 | **已修复**（2026-09-11）：TF 真实位姿 + 连续 3 拍 + 执行超时 code=3，NX 真机验证通过。 |
+| action 成功返回过早 | 曾以首个轨迹时间窗加 buffer 判断完成，无 joint_states/TF 误差校验 | TF 真实位姿（位置<3cm 且姿态<5°）+ 连续 3 拍 + 执行超时 code=3；NX 真机验证通过（2026-09-11）。 |
 
 ## 10. 已知限制与后续方向
 
@@ -291,9 +303,8 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 - 场景没有面向任务的障碍物和碰撞规避规划；训练与部署不是通用运动规划器。
 - 姿态采样仍为 theta/roll ±90°；IK 报告显示位置点上的姿态联合可行率均值 28.0%，该分布是否需要收窄尚未以重训对照决定。
 - 校准只检查关节限位内运动学，不含自碰撞、真实负载接触和执行器饱和。
-- action server 到位判定已改为 TF 真实位姿（位置<3cm 且姿态<5° 连续 3 拍，容差自 `deploy_contract` 注入）+ 执行超时 code=3（2026-09-11，NX 真机验证通过）。
 - 真机成功率、端到端延迟、长时间稳定性和系统化噪声统计均为 `[待补充]`。
-- 当前部署策略侧曾观察到偶发震颤；已回退常量持位版，仍需真机长时间验证，必要时增加策略侧到位冻结。
+- 当前部署策略侧存在偶发震颤风险，持位实现为常量持位；需真机长时间验证，必要时增加策略侧到位冻结。
 
 ### 后续动态追踪路线
 
@@ -389,6 +400,6 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 
 ✅ 数据核验状态：
 - 已溯源项：约 100 项（按正文中的独立配置、算法参数、实验指标和 ADR/报告事实计数；来源为当前配置代码、MDP 实现、deploy contract、ADR 0001～0005、`workspace_calibration.md`、`training_health_check.md`、部署 README、PROGRESS 记录和本地实验产物）。
-- 待补充项：至少 8 项，主要包括奖励权重独立消融依据、优化器类型、ONNX 推理实测耗时、DDS 端到端延迟、NX 真机量化到位率、action 真实到位确认率、动态任务指标和长时间震颤统计。
+- 待补充项：至少 8 项，主要包括奖励权重独立消融依据、优化器类型、ONNX 推理实测耗时、DDS 端到端延迟、NX 真机量化到位率、action 到位率统计数据、动态任务指标和长时间震颤统计。
 - 矛盾项：1 项已显式处理——本地 512 env 训练吞吐/累计步数与云端 4096 env 训练吞吐/迭代数属于不同实验，正文未合并为同一结果；另有 1 项边界已显式处理——部署说明中的 KDL/wdls 为占位示例，当前项目实际没有该求解器，DLS 仅用于离线 IK 校准。
 - 第 7 章亮点核实情况：5 条均包含可指名对照物；亮点 1、3、4 有直接量化证据，亮点 2、5 对真机/因果增益保持限定表述，未把“训练稳定”扩写为单项 DR 的因果证明。

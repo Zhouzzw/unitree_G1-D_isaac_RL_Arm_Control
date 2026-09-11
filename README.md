@@ -15,8 +15,8 @@
 
 ## 最近里程碑
 
-- **【2026-09-11】** `/arm_move` action **真实到位判定** + NX 真机复验通过 —— 由「时间窗假成功」改为 TF 真实位姿判定（位置<3cm 且姿态<5° 连续 3 拍，容差从 `deploy_contract` 注入）+ 执行超时 code=3；NX 真机 send_goal → result=0 实锤新判据
-- **【2026-09-02】** 常量持位回退 + `/arm_move` Action 兼容接口真机跑通 —— 震颤自激修复回退到常量持位版并部署 NX；`/arm_move` action 真机可用（到位判定后续 09-11 已改真实位姿）
+- **【2026-09-11】** `/arm_move` action **真实到位判定** + NX 真机复验通过 —— TF 真实位姿判定（位置<3cm 且姿态<5° 连续 3 拍，容差从 `deploy_contract` 注入）+ 执行超时 code=3；NX 真机 send_goal → result=0 实锤到位判据
+- **【2026-09-02】** 常量持位回退 + `/arm_move` Action 兼容接口真机跑通 —— 持位实现调整为常量持位版并部署 NX；`/arm_move` action 真机可用（到位判定见 09-11）
 - **【2026-08-29】** 新基线模型 NX 真机部署验证通过 —— 云端 50k 训练 best 模型（iter 49600）导出 ONNX 上真机验证**效果好**；部署物四件套（onnx + 球域契约三脚本）MD5 全校验
 - **【2026-08-29】** 云端 50k 全量训练完成 + eval 新基线 —— **到位率 90.9% ≥ 90% 验收线**，课程 + 域随机化全程推进零 NaN
 
@@ -60,7 +60,7 @@ flowchart TD
 >
 > ⚠️ **环境两套**：训练/评估在开发机（conda `env_isaaclab`，Python 3.11）；真机部署在 NX（Foxy，`-DG1_REAL_ROBOT=ON` 编译）。二者独立，勿混。
 
-### 🧪 训练 / 评估（开发机）
+### 🧪 训练 / 评估 / 部署（开发机）
 
 ```bash
 # ① 激活环境
@@ -80,24 +80,19 @@ python src/g1d_rl/eval/eval_reach.py --task G1DArm-Reach \
 
 # ⑤ ONNX 导出（部署物，见 src/g1d_rl/deploy/policy_export.py）
 python src/g1d_rl/deploy/policy_export.py
-```
 
-### 🦾 NX 真机部署（生产）
-
-```bash
-# ── 开发机：一键部署（本地处理 + rsync + NX real 编译全自动）────
+# ── 一键部署（本地处理 + rsync + NX real 编译全自动）────
 bash scripts/deploy_to_nx.sh
 
-# ── 手工等价（细节，通常不必）────────────────────────
-cd ~/G1D_Arm_isaac_RL_ws
-colcon build --base-paths src/g1_arm_controller_rl --packages-select g1_arm_controller_rl   # 本机 sim 编校验
-scp models/g1d_arm_reach_policy.onnx g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/models/
-scp -r src/g1_arm_controller_rl g1-robot:/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/src/
+```
 
+### 🦾 NX 真机测试（生产）
+
+```bash
 # ── NX 端 ──
 ssh g1-robot
-source ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/install/setup.bash   # 嵌套工作区 install
-conda deactivate                                                     # 防 conda py3.13 抢 python3
+conda deactivate                                                   # 防 conda py3.13 抢 python3
+source ~/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/install/setup.bash  # 嵌套工作区 install
 ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=real
 
 # ① 先初始化准备位（必做！上电后手臂下垂奇异，直接发远目标轨迹质量差）
@@ -174,6 +169,18 @@ G1D_Arm_isaac_RL_ws/
 | 发布 | `/joint_states` | `sensor_msgs/JointState` | 当前关节状态（7 关节，~50Hz） |
 | 服务 | `/soft_stop` | `std_srvs/SetBool` | 程序化软停（缓降 hang + 失能，~4s，**不坠落**） |
 
+**`/arm_move` Action 调用协议**：
+
+| 项 | 说明 |
+|---|---|
+| goal | `target_pose`（`PoseStamped`，`frame_id=torso_link`），描述 `left_wrist_yaw_link` 本体原点位姿（单位四元数朝前） |
+| 到位判定 | TF 自算 `torso_link←left_wrist_yaw_link` 末端 vs 目标：**位置<3cm 且姿态<5° 连续 3 拍**（20Hz 轮询 ≈150ms）才返回成功 |
+| 容差来源 | launch 从 `deploy_contract.py` 注入 `pos_tol_m` / `orient_tol_rad`（与训练/eval 同口径，单一来源） |
+| `result_code` | `0` 到位 · `1` 规划超时 · `2` 取消 · `3` 执行超时 |
+| 验证 | 本机 sim 冒烟 3 PASS；NX 真机 `send_goal` → `result=0`（2026-09-11） |
+
+> 详细契约 / 工作流见功能包 README §4、§8。
+
 **朝向四元数（关键，勿照参考项目抄）**：
 
 | 朝向 | 四元数 `(w,x,y,z)` |
@@ -220,3 +227,5 @@ G1D_Arm_isaac_RL_ws/
 - [rsl_rl](https://github.com/leggedrobotics/rsl_rl) — PPO 训练算法库
 - [onnxruntime](https://github.com/microsoft/onnxruntime) — 真机部署推理引擎
 - [Isaac Sim](https://www.isaacsim.omniverse.nvidia.com/) — 物理仿真平台
+
+> 本仓库代码与文档基于 **Apache-2.0** 开源（见 [LICENSE](LICENSE)）；第三方库与模型版权归其各自所有者。
