@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """逐帧诊断：隐式驱动的 pos_target 漂移来源（headless）。
 
-现象：check_arm_pose 显示零 action 下 elbow 甩到 0.876 rad，pos_target 漂到 0.699，
-说明目标不是恒定 0——本脚本逐帧打 joint_pos / pos_target / applied_torque 定位
-漂移发生在 reset 后第几步、是否随关节位形跟踪（=保持机制）还是外力。
+用途：零 action 下若关节角与 pos_target 发生漂移，用本脚本逐帧打印
+joint_pos / pos_target / applied_torque，定位漂移发生在 reset 后第几步、
+是否随关节位形跟踪（=保持机制）还是外力。
 
 用法：
     export TERM=xterm PYTHONUNBUFFERED=1

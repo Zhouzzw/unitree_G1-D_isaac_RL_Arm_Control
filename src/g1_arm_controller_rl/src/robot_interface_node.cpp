@@ -60,7 +60,6 @@ RobotInterfaceNode::RobotInterfaceNode()
   this->declare_parameter<bool>("velocity_scale_enable", false);
   this->declare_parameter<std::string>("joint_limits_file", "");
   this->declare_parameter<bool>("publish_idle_state", false);
-  this->declare_parameter<std::string>("dds_network_if", "eth0");
 
   robot_mode_          = this->get_parameter("robot_mode").as_string();
   arm_side_            = this->get_parameter("arm_side").as_string();
@@ -68,7 +67,6 @@ RobotInterfaceNode::RobotInterfaceNode()
   velocity_limit_rad_s_ = this->get_parameter("velocity_limit_rad_s").as_double();
   velocity_scale_enable_ = this->get_parameter("velocity_scale_enable").as_bool();
   publish_idle_state_  = this->get_parameter("publish_idle_state").as_bool();
-  dds_network_if_       = this->get_parameter("dds_network_if").as_string();
 
   // ── 18 个规划活动关节（左臂7 + 左夹爪2 + 右臂7 + 右夹爪2）──
   joint_names_ = {
@@ -136,7 +134,7 @@ bool RobotInterfaceNode::initRealRobot()
 {
   sdk_bridge_ = std::make_unique<G1ArmSdkBridge>();
 
-  if (!sdk_bridge_->init(arm_side_, dds_network_if_))
+  if (!sdk_bridge_->init(arm_side_))
   {
     RCLCPP_ERROR(this->get_logger(), "G1ArmSdkBridge::init() FAILED");
     sdk_bridge_.reset();
@@ -788,22 +786,6 @@ trajectory_msgs::msg::JointTrajectory RobotInterfaceNode::interpolateToControlRa
 }
 
 // ============================================================
-// sendTrajectoryToRobot() — 轨迹下发（桩函数）
-//
-// sim 模式: 由 onPlannedTrajectory → buildControllerTrajectory → ctrl_traj_pub_ 完成
-// real 模式: 由 onControlTimer 逐点 sendJointCommand 完成
-// ============================================================
-bool RobotInterfaceNode::sendTrajectoryToRobot(
-  const trajectory_msgs::msg::JointTrajectory &traj)
-{
-  RCLCPP_INFO(this->get_logger(),
-    "Trajectory queued: %zu pts, %.1f s",
-    traj.points.size(),
-    traj.points.empty() ? 0.0 : point_time(traj.points.back().time_from_start));
-  return true;
-}
-
-// ============================================================
 // loadJointLimits() — 加载关节软限位
 // ============================================================
 void RobotInterfaceNode::loadJointLimits()
@@ -840,7 +822,7 @@ void RobotInterfaceNode::loadJointLimits()
     }
   }
 
-  // 回退: 硬编码 18 关节（硬件限位 × 0.9）
+  // 回退: 硬编码 18 关节（限位值 = 硬件限位 × 1.0）
   if (!loaded)
   {
     soft_limits_["left_shoulder_pitch_joint"]  = {-3.089, 2.670};
@@ -865,7 +847,7 @@ void RobotInterfaceNode::loadJointLimits()
     soft_limits_["right_dex1_1_Joint2_1"]  = {-0.018, 0.022};
 
     RCLCPP_INFO(this->get_logger(),
-      "Joint limits from hardcoded: %zu joints (hw_limit × 0.9)",
+      "Joint limits from hardcoded: %zu joints (hw_limit × 1.0)",
       soft_limits_.size());
   }
 }
@@ -891,7 +873,7 @@ namespace
   // async-signal-safe: 信号 handler 只操作 atomic，不做任何 I/O/锁操作
   std::atomic<bool> g_sigint_requested{false};
 
-  extern "C" void Sigint_Handler(int sig)
+  extern "C" void Sigint_Handler(int /*sig*/)
   {
     g_sigint_requested = true;
     // 第二次 ctrl+c → SIG_DFL 默认处置（直接杀进程，跳过软停——用户显式强制）。

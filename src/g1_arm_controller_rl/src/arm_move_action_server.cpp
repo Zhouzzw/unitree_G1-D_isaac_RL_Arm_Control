@@ -58,7 +58,6 @@ public:
     using namespace std::placeholders;
 
     // ── 参数 ──
-    this->declare_parameter<std::string>("arm_group_name", "left_arm_7dof");
     this->declare_parameter<double>("planning_timeout", 10.0);
     this->declare_parameter<double>("exec_timeout_s", 10.0);
     this->declare_parameter<int>("settle_ticks", 3);

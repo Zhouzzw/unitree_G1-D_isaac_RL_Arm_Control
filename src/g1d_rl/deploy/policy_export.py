@@ -15,7 +15,7 @@
     conda activate env_isaaclab
     python src/g1d_rl/deploy/policy_export.py \
         --checkpoint logs/rsl_rl/G1DArm-Reach/2026-08-24_15-09-13/model_49999.pt
-    # 缺省自动取 logs/rsl_rl/G1DArm-Reach/*/ 下迭代号最大的 ckpt
+    # 缺省自动取 logs/rsl_rl/G1DArm-Reach/ 最新 run 的 model_best.pt（无则退化取迭代号最大 ckpt）
 """
 import argparse
 import glob
@@ -83,14 +83,23 @@ def build_actor() -> "torch.nn.Module":
 
 
 def find_latest_checkpoint(root: str) -> str:
-    """取 root 下各 run 中迭代号最大的 ckpt（数值排序，勿用字典序——
-    'model_9900' > 'model_49999' 曾导致验收拿错中途策略，08-25 坑）。"""
-    models = sorted(
-        glob.glob(os.path.join(root, "*", "model_*.pt")),
-        key=lambda p: int(os.path.basename(p).split("_")[1].split(".")[0]),
-    )
+    """取最优 ckpt 路径：优先最新 run 的 model_best.pt（ADR 0005，由 eval_select_best.py 挑），
+    否则退化取迭代号最大的 model_<iter>.pt（数值排序；字典序会把 'model_9900' 排在 'model_49999' 之后）。
+    """
+    runs = sorted(glob.glob(os.path.join(root, "*", "")))
+    for run in reversed(runs):
+        best = os.path.join(run, "model_best.pt")
+        if os.path.isfile(best):
+            return best
+    # 退化路径：排除 model_best.pt 等非数字后缀（int() 会报错），按迭代号数值排序取最大
+    models = [
+        p for p in glob.glob(os.path.join(root, "*", "model_*.pt"))
+        if os.path.basename(p).split("_")[1][0].isdigit()
+    ]
     if not models:
         raise FileNotFoundError(f"未找到 checkpoint: {root}/*/model_*.pt")
+    models.sort(key=lambda p: int(os.path.basename(p).split("_")[1].split(".")[0]))
+    print(f"      未找到 model_best.pt，退化取迭代号最大 ckpt（未经 eval 挑选）: {models[-1]}")
     return models[-1]
 
 

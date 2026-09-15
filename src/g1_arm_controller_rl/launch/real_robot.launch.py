@@ -152,7 +152,6 @@ def generate_launch_description():
             'control_rate': control_rate,
             'velocity_limit_rad_s': vel_limit,
             'velocity_scale_enable': velocity_scale_enable,
-            'dds_network_if': 'eth0',
             'publish_idle_state': True,
             'joint_limits_file': os.path.join(
                 pkg_controller, 'config', 'joint_limits.yaml'),

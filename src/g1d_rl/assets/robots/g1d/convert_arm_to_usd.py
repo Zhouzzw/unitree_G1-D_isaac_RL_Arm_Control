@@ -60,8 +60,6 @@ class Link:
     joint_axis: tuple = (0.0, 0.0, 1.0)
     joint_range: tuple | None = None
     joint_effort: float = 0.0
-    joint_kp: float = 0.0
-    joint_kd: float = 0.0
     meshes: list = field(default_factory=list)  # [(meshfile, is_collision)]
     children: list = field(default_factory=list)
 
@@ -222,7 +220,7 @@ def _apply_joint_drive(prim, jname: str, kp_map: dict, kd_map: dict, effort: flo
     mv.Set(1.0e8)
 
 
-def _apply_joint_schema(stage, prim, joint_type: str):
+def _apply_joint_schema(prim, joint_type: str):
     """对 prim 施加 Joint schema，返回 joint 包装。
 
     **关键**：usdPhysics 的 prim 类型名带 `Physics` 前缀（`PhysicsFixedJoint`/
@@ -281,7 +279,7 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
             f.seek(80)  # header
             count = struct.unpack("<I", f.read(4))[0]
             verts, faces = [], []
-            for i in range(count):
+            for _ in range(count):
                 f.read(12)  # normal
                 v = struct.unpack("<9f", f.read(36))
                 base = len(verts)
@@ -353,7 +351,7 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         # 关节帧 = FK 数据源（Xform 求解器不读）：frame0 相对父 body0 = 子 body 本地位姿
         # （mujoco body pos/quat）；frame1 相对子 body1 恒 identity（joint 在 body 原点）
         _set_joint_frame(jx.GetPrim(), child.pos, child.quat)
-        jnt = _apply_joint_schema(stage, jx.GetPrim(), "RevoluteJoint")
+        jnt = _apply_joint_schema(jx.GetPrim(), "RevoluteJoint")
         jnt.CreateBody0Rel().AddTarget(parent_path)
         jnt.CreateBody1Rel().AddTarget(child_path)
         jnt.CreateAxisAttr().Set(_axis_to_token(child.joint_axis))
@@ -381,7 +379,7 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
     #   ② 干脆删 weld → find_global_fixed_joint_prim 找不到 → schemas.py 走「新建关节
     #     + API 移到父级」分支，而 /Root 无 RigidBodyAPI → NotImplementedError（整机下坠）。
     root_joint_x = UsdGeom.Xform.Define(stage, "/Root/root_joint")
-    root_joint = _apply_joint_schema(stage, root_joint_x.GetPrim(), "FixedJoint")
+    root_joint = _apply_joint_schema(root_joint_x.GetPrim(), "FixedJoint")
     # body0 留空 = 锚定世界；body1 = 根 link（官方同构：body0=[] body1=base_link）
     root_joint.CreateBody1Rel().AddTarget("/Root/torso_link")
     root_joint.CreateJointEnabledAttr().Set(True)

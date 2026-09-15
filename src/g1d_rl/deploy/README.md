@@ -42,7 +42,8 @@ G1D_Arm_RL_ws/src/g1_arm_controller 复制适配：订阅话题改分臂 `_L`、
 ```bash
 conda activate env_isaaclab
 python src/g1d_rl/deploy/policy_export.py
-# 缺省取 logs/rsl_rl/G1DArm-Reach/*/ 最新 ckpt（数值排序）
+# 缺省取 logs/rsl_rl/G1DArm-Reach/ 最新 run 的 model_best.pt（ADR 0005，由 eval_select_best.py 挑）
+# 无 model_best.pt 时退化取迭代号最大 ckpt，并打印提示（未经 eval 挑选）
 # 产物: models/g1d_arm_reach_policy.onnx + models/g1d_arm_reach_policy_deploy_cfg.json
 ```
 

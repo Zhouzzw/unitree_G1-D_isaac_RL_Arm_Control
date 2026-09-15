@@ -152,8 +152,7 @@ fi
 cd "${RLWS}"
 
 echo "   清理旧 build..."
-rm -rf "build/g1_arm_controller_rl" "install/g1_arm_controller_rl" \
-       "build/g1_arm_controller_rl__py"
+rm -rf "build/g1_arm_controller_rl" "install/g1_arm_controller_rl"
 
 echo "   开始 colcon build（real 模式）..."
 colcon build \

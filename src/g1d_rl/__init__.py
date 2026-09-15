@@ -6,6 +6,6 @@
 - tasks/        Gym 环境注册（import_packages 自动发现）
 - utils/        导出/解析等工具
 
-可编辑安装：
-    cd src/g1d_rl && pip install -e .
+可编辑安装（打包定义在 src/setup.py）：
+    cd <repo> && pip install -e src
 """

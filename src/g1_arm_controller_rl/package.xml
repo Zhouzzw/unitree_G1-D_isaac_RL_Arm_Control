@@ -17,7 +17,6 @@
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <!-- ROS2 核心依赖 -->
-  <depend>ament_index_cpp</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_action</depend>
   <depend>geometry_msgs</depend>

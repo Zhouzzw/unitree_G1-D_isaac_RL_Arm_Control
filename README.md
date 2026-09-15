@@ -153,7 +153,7 @@ G1D_Arm_isaac_RL_ws/
 │   └── g1_arm_controller_rl/    # 📦 部署包（ROS2，NX 真机）⭐ → 见其 README
 │       ├── scripts/             # deploy_contract.py / rl_policy_node.py / target_publisher.py
 │       ├── launch/ · action/ · urdf/ · config/ · src/ · meshes/
-├── config/  models/             # 配置 / 策略产物（onnx + deploy_cfg.json）
+├── models/                      # 策略产物（onnx + deploy_cfg.json）
 ├── scripts/                     # train.sh / play.sh / deploy_to_nx.sh（一键部署）/ 云端脚本
 ├── docs/                        # ADR / 术语表 / 踩坑实录（低频查阅）
 └── external/unitree_rl_lab/     # 参考框架（clone，不入库）

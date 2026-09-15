@@ -129,7 +129,7 @@ G1D_Arm_isaac_RL_ws/
 │   │   ├── deploy/          # policy_export + 部署契约/推理/对表测试
 │   │   └── utils/
 │   └── g1_arm_controller_rl/  # 部署包（ROS2，NX 真机）→ 见其 README
-├── config/  models/  scripts/  logs/   # 配置 / 策略产物 / 便捷脚本 / 训练日志
+├── models/  scripts/  logs/            # 策略产物 / 便捷脚本 / 训练日志
 └── external/unitree_rl_lab/   # 参考仓库（克隆，不入库）
 ```
 

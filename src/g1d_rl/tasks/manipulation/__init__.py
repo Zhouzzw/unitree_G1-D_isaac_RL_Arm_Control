@@ -6,7 +6,6 @@
 - robots/   各机器人任务环境配置（*_env_cfg.py，含 gym.register）
 - mdp/      观测/奖励/终止/事件等 manager 函数
 - agents/   rsl_rl PPO 超参
-- imitations/ 模仿参考（可选）
 """
 
 from . import robots  # noqa: F401

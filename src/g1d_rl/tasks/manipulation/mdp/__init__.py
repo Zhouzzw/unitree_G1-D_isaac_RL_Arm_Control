@@ -23,7 +23,6 @@ from .events import (  # noqa: F401
     GatedRandomizeJointParameters,
     GatedRandomizeMass,
     PushJointTorque,
-    apply_external_force_torque,
     hold_joint_state,
     reset_arm_joints,
     zero_joint_effort,

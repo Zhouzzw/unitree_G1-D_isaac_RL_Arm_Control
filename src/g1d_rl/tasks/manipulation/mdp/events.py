@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import torch
 
-from isaaclab.envs.mdp.events import (  # noqa: F401
-    apply_external_force_torque,
+from isaaclab.envs.mdp.events import (
     randomize_actuator_gains,
     randomize_joint_parameters,
     randomize_rigid_body_mass,
@@ -23,7 +22,6 @@ from isaaclab.envs.mdp.events import (  # noqa: F401
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 
 __all__ = [
-    "apply_external_force_torque",
     "reset_arm_joints",
     "hold_joint_state",
     "zero_joint_effort",
@@ -149,7 +147,6 @@ class PushJointTorque(ManagerTermBase):
         super().__init__(cfg, env)
         self._robot = None
         self._remaining = None  # per-env 冲量剩余控制步数
-        self._dbg_printed = False
 
     def __call__(
         self,
@@ -188,14 +185,6 @@ class PushJointTorque(ManagerTermBase):
         picked.scatter_(1, order, col < k.unsqueeze(1))  # 按 rand 序取前 k 个关节
         sign = torch.where(torch.rand(n, num_joints, device=robot.device) < 0.5, -1.0, 1.0)
         tau = picked.float() * sign * (scale * effort_limit)
-        if not self._dbg_printed:  # 一次性现场打印（首次 push 的形状/设备核对）
-            print(
-                f"[PushJointTorque] 首推: env_ids={tuple(env_ids.shape)}/{env_ids.dtype} "
-                f"buf={tuple(robot.data.joint_effort_target.shape)} tau={tuple(tau.shape)} "
-                f"scale={scale} k_mean={k.float().mean():.2f}",
-                flush=True,
-            )
-            self._dbg_printed = True
         robot.data.joint_effort_target[env_ids] = tau
         self._remaining[env_ids] = duration_steps
 

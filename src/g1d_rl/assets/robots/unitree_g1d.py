@@ -83,12 +83,8 @@ G1D_JOINT_EFFORT = {
 
 @configclass
 class G1DArmArticulationCfg(ArticulationCfg):
-    """G1D 单臂资产配置。
+    """G1D 单臂资产配置（软限位系数）。"""
 
-    保留关节 sdk 名（供部署导出）与软限位系数。
-    """
-
-    joint_sdk_names: list[str] = None
     soft_joint_pos_limit_factor: float = 0.9
 
 

@@ -35,13 +35,11 @@ G1D_Arm_isaac_RL_ws/
 │       │   └── manipulation/   # 操控任务（单臂）
 │       │       ├── mdp/    # 观测/奖励/终止/事件
 │       │       ├── agents/ # rsl_rl PPO 超参
-│       │       ├── imitations/ # 行为克隆/模仿参考（可选）
 │       │       └── *_env_cfg.py  # 任务环境配置
 │       ├── utils/          # 导出部署配置等工具
 │       ├── train/          # 训练相关辅助
 │       ├── eval/           # 评估/可视化
 │       └── deploy/         # ONNX 导出 / ROS2 部署
-├── config/                 # 环境/任务配置
 ├── scripts/                # train.sh / play.sh / setup_env.sh
 ├── models/                 # 训练产出 policy
 ├── logs/                   # 训练日志

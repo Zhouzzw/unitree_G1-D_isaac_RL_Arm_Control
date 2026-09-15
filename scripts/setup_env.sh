@@ -16,8 +16,8 @@ if [ -z "${CONDA_PREFIX}" ]; then
 fi
 echo "使用 conda env: ${CONDA_PREFIX}"
 
-echo "=== 2. 安装本工作空间的 g1d_rl 包（可编辑） ==="
-pip install -e "${REPO_DIR}/src/g1d_rl/"
+echo "=== 2. 安装本工作空间的 g1d_rl 包（可编辑，打包定义在 src/setup.py） ==="
+pip install -e "${REPO_DIR}/src/"
 
 echo "=== 3. 安装 unitree_rl_lab 参考包 ==="
 if [ -f "${UT_RL_LAB}/unitree_rl_lab.sh" ]; then

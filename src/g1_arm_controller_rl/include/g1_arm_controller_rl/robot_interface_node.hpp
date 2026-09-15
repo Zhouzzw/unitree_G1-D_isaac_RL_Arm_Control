@@ -108,20 +108,16 @@ public:
   // ==========================================================
 
   /**
-   * @brief 初始化 DDS 通信链路（rt/lowcmd + rt/lowstate）
+   * @brief 初始化 DDS 通信链路（rt/lowcmd 命令 + rt/lowstate 状态）
    *
-   * ⚠ 2026-07-20: 命令通道切换为 rt/lowcmd（CRC32 + 全35关节锁定），
-   *   rt/arm_sdk 为轻量 arm SDK 通道，无人订阅（已废弃，保留此注释作为历史参考）。
-   *
-   * ⚠ 2026-07-20 修复: 必须传网口名（如 "eth0"），因为 NX 上 wlan0 用于 ROS2，
-   *   电机控制器在 eth0 (192.168.123.164)，ChannelFactory::Init() 不加网口参数
-   *   会导致 LowState subscriber 走错网口，无法接收电机状态。
+   * 命令通道固定 rt/lowcmd（CRC32 + 全 35 关节锁定）；ChannelFactory 用
+   * `Init(0)`（不传网口名 —— 传 "eth0" 会触发 PreconditionNotMetError，
+   * SDK 与 ROS2 CycloneDDS 版本冲突，见 .cpp 注释）。
    *
    * @param arm_side "left" (关节 15-21) 或 "right" (关节 22-28)
-   * @param network_if 网口名（默认 "eth0"），电机控制网络接口
    * @return true=DDS 链路建立成功
    */
-  bool init(const std::string& arm_side, const std::string& network_if = "eth0");
+  bool init(const std::string& arm_side);
 
   /** @brief 安全关闭 DDS 链路（析构时自动调用） */
   void shutdown();
@@ -142,8 +138,8 @@ public:
   /**
    * @brief 下发 7 个关节目标角度 + 自定义 kp/kd/weight
    *
-   * 构造 LowCmd_（30 个 MotorCmd），不设置 mode（保持默认 0）。
-   * 用于高频持续命令流场景（dds_link_test 逐步验证）。
+   * 构造 LowCmd_（35 个 MotorCmd），不设置 mode（保持默认 0）。
+   * 用于软停/使能等需要自定义 weight 的渐变命令流。
    *
    * @param positions_7dof 7 个关节目标角度 (rad)
    * @param kp  位置增益（官方示例使用 60.0）
@@ -160,14 +156,6 @@ public:
    * 必须在机器人上电后、第一次下发指令前调用。
    */
   void enableArm();
-
-  /**
-   * @brief 停止手臂（weight 1→0，2s 渐变）
-   *
-   * 分 100 步，每步 20ms，逐帧递减 weight。
-   * 急停时直接 shutdown() 更快（跳过渐变）。
-   */
-  void disableArm();
 
   // ==========================================================
   // 状态读取
@@ -287,11 +275,6 @@ private:
     const trajectory_msgs::msg::JointTrajectory& input);
 
   // ==========================================================
-  // sim 模式 — 轨迹下发（桩函数，Gz 模式由 buildControllerTrajectory + ctrl_traj_pub_ 完成）
-  // ==========================================================
-  bool sendTrajectoryToRobot(const trajectory_msgs::msg::JointTrajectory& traj);
-
-  // ==========================================================
   // real 模式 — DDS 通信
   // ==========================================================
 
@@ -346,9 +329,6 @@ private:
 
   /// 是否发布空闲状态到 /joint_states
   bool publish_idle_state_;
-
-  /// DDS 网口名（默认 "eth0"），电机控制网络接口
-  std::string dds_network_if_;
 
   // ==========================================================
   // 缓停（Soft Stop）功能

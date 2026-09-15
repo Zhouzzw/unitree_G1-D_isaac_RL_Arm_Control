@@ -40,7 +40,6 @@ endif()
 
 # ROS2 核心
 find_package(ament_cmake REQUIRED)
-find_package(ament_index_cpp REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(geometry_msgs REQUIRED)
@@ -129,7 +128,6 @@ endif()
 # ============================================================
 include_directories(
   include
-  ${EIGEN3_INCLUDE_DIRS}
 )
 
 if(G1_REAL_ROBOT AND UNITREE_DDS_INCLUDE_DIR)

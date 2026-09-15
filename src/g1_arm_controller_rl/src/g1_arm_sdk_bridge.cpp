@@ -141,7 +141,7 @@ static bool Is_Wrist_Joint(int idx)
 // ----------------------------------------------------------
 // init() — 建立 DDS 通信链路（rt/lowcmd + rt/lowstate）
 // ----------------------------------------------------------
-bool G1ArmSdkBridge::init(const std::string& arm_side, const std::string& network_if)
+bool G1ArmSdkBridge::init(const std::string& arm_side)
 {
   arm_side_ = arm_side;
 
@@ -198,9 +198,9 @@ bool G1ArmSdkBridge::init(const std::string& arm_side, const std::string& networ
     RCLCPP_INFO(rclcpp::get_logger("G1ArmSdkBridge"),
       "DDS initialized via Unitree Channel API: "
       "rt/lowcmd (cmd) + rt/lowstate (state), "
-      "arm=%s (indices %d-%d), state_received=%s, mode_machine=%d, if=%s",
+      "arm=%s (indices %d-%d), state_received=%s, mode_machine=%d",
       arm_side_.c_str(), joint_index_start_, joint_index_start_ + ARM_JOINT_COUNT - 1,
-      dds_->state_updated ? "yes" : "no", mode_machine_, network_if.c_str());
+      dds_->state_updated ? "yes" : "no", mode_machine_);
     return true;
   }
   catch (const std::exception& e)
@@ -419,32 +419,6 @@ void G1ArmSdkBridge::enableArm()
 }
 
 // ----------------------------------------------------------
-// disableArm() — weight 0.0 + 全关节锁定
-// ----------------------------------------------------------
-void G1ArmSdkBridge::disableArm()
-{
-  if (!initialized_)
-    return;
-
-  RCLCPP_INFO(rclcpp::get_logger("G1ArmSdkBridge"),
-    "Disabling arm (weight 1→0, ~2s)...");
-
-  constexpr int STEPS = 100;
-  constexpr auto STEP_MS = std::chrono::milliseconds(20);
-
-  for (int i = STEPS; i >= 0; --i)
-  {
-    float w = static_cast<float>(i) / STEPS;
-    LowCmd cmd = Build_Locked_Cmd(lock_positions_, mode_machine_);
-    cmd.motor_cmd()[WEIGHT_INDEX].q() = w;
-    Finalize_And_Send(cmd, dds_->cmd_publisher);
-    std::this_thread::sleep_for(STEP_MS);
-  }
-
-  RCLCPP_INFO(rclcpp::get_logger("G1ArmSdkBridge"), "Arm disabled (weight=0.0)");
-}
-
-// ----------------------------------------------------------
 // readJointState()
 // ----------------------------------------------------------
 bool G1ArmSdkBridge::readJointState(std::vector<double>& positions_7dof,
@@ -524,10 +498,9 @@ G1ArmSdkBridge& G1ArmSdkBridge::operator=(G1ArmSdkBridge&& other) noexcept
   return *this;
 }
 
-bool G1ArmSdkBridge::init(const std::string& arm_side, const std::string& network_if)
+bool G1ArmSdkBridge::init(const std::string& arm_side)
 {
   (void)arm_side;
-  (void)network_if;
   RCLCPP_ERROR(rclcpp::get_logger("G1ArmSdkBridge"),
     "G1_REAL_ROBOT is OFF. Rebuild with: "
     "colcon build --packages-select g1_arm_controller_rl "
@@ -539,7 +512,6 @@ void G1ArmSdkBridge::shutdown() {}
 void G1ArmSdkBridge::sendJointCommand(const std::vector<double>&) {}
 void G1ArmSdkBridge::sendJointCommandRaw(const std::vector<double>&, float, float, float) {}
 void G1ArmSdkBridge::enableArm() {}
-void G1ArmSdkBridge::disableArm() {}
 bool G1ArmSdkBridge::readJointState(std::vector<double>&, std::vector<double>*) { return false; }
 bool G1ArmSdkBridge::isConnected() const { return false; }
 

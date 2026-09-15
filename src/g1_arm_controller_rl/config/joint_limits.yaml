@@ -1,211 +1,85 @@
 # ============================================================
-# joint_limits.yaml — G1-D 关节限位配置
+# joint_limits.yaml — G1-D 关节软限位配置
 #
-# 从 URDF 提取的实际限位值（2026-07-14）
-# 软限位 = 硬件限位 × 1.0（仿真全范围）
+# robot_interface_node 安全层只读取 soft_lower / soft_upper。
+# 软限位 = 硬件限位 × 1.0（仿真全范围）。
 #
 # 注意：手指关节为 prismatic（平移，单位 m），其他为 revolute（旋转，单位 rad）
 # ============================================================
 
 joint_limits:
   # ── 左臂 7-DOF ──
-
   left_shoulder_pitch_joint:
-    hw_lower: -3.0892
-    hw_upper: 2.6704
-    soft_lower: -3.0892         # hw × 1.0
-    soft_upper: 2.6704          # hw × 1.0
-    max_velocity: 2.0           # rad/s
-    type: revolute
-    axis: "0 1 0"               # Y 轴（俯仰）
+    soft_lower: -3.0892
+    soft_upper: 2.6704
 
   left_shoulder_roll_joint:
-    hw_lower: -1.5882
-    hw_upper: 2.2515
     soft_lower: -1.5882
     soft_upper: 2.2515
-    max_velocity: 2.0
-    type: revolute
-    axis: "1 0 0"               # X 轴（翻滚）
 
   left_shoulder_yaw_joint:
-    hw_lower: -2.618
-    hw_upper: 2.618
     soft_lower: -2.618
     soft_upper: 2.618
-    max_velocity: 2.0
-    type: revolute
-    axis: "0 0 1"               # Z 轴（偏航）
 
   left_elbow_joint:
-    hw_lower: -1.0472
-    hw_upper: 2.0944
     soft_lower: -1.0472
     soft_upper: 2.0944
-    max_velocity: 2.0
-    type: revolute
-    axis: "0 1 0"               # Y 轴
 
   left_wrist_roll_joint:
-    hw_lower: -1.972222054
-    hw_upper: 1.972222054
     soft_lower: -1.972222054
     soft_upper: 1.972222054
-    max_velocity: 2.0
-    type: revolute
-    axis: "1 0 0"               # X 轴
 
   left_wrist_pitch_joint:
-    hw_lower: -1.614429558
-    hw_upper: 1.614429558
     soft_lower: -1.614429558
     soft_upper: 1.614429558
-    max_velocity: 1.5
-    type: revolute
-    axis: "0 1 0"               # Y 轴
 
   left_wrist_yaw_joint:
-    hw_lower: -1.614429558
-    hw_upper: 1.614429558
     soft_lower: -1.614429558
     soft_upper: 1.614429558
-    max_velocity: 1.5
-    type: revolute
-    axis: "0 0 1"               # Z 轴（偏航）
 
   # ── 左夹爪（prismatic 平移关节，单位 m） ──
   left_dex1_1_Joint1_1:
-    hw_lower: -0.02
-    hw_upper: 0.0245
     soft_lower: -0.018
     soft_upper: 0.022
-    max_velocity: 0.05           # hw=0.2 m/s，取保守值
-    type: prismatic
 
   left_dex1_1_Joint2_1:
-    hw_lower: -0.02
-    hw_upper: 0.0245
     soft_lower: -0.018
     soft_upper: 0.022
-    max_velocity: 0.05
-    type: prismatic
 
-  # ── 右臂 7-DOF ──
-
+  # ── 右臂 7-DOF（左右不对称，右肩 roll 为镜像） ──
   right_shoulder_pitch_joint:
-    hw_lower: -3.0892
-    hw_upper: 2.6704
     soft_lower: -3.0892
     soft_upper: 2.6704
-    max_velocity: 2.0
-    type: revolute
-    axis: "0 1 0"
 
   right_shoulder_roll_joint:
-    hw_lower: -2.2515            # 注意：左右不对称，右臂为镜像
-    hw_upper: 1.5882
     soft_lower: -2.2515
     soft_upper: 1.5882
-    max_velocity: 2.0
-    type: revolute
-    axis: "1 0 0"
 
   right_shoulder_yaw_joint:
-    hw_lower: -2.618
-    hw_upper: 2.618
     soft_lower: -2.618
     soft_upper: 2.618
-    max_velocity: 2.0
-    type: revolute
-    axis: "0 0 1"
 
   right_elbow_joint:
-    hw_lower: -1.0472
-    hw_upper: 2.0944
     soft_lower: -1.0472
     soft_upper: 2.0944
-    max_velocity: 2.0
-    type: revolute
-    axis: "0 1 0"
 
   right_wrist_roll_joint:
-    hw_lower: -1.972222054
-    hw_upper: 1.972222054
     soft_lower: -1.972222054
     soft_upper: 1.972222054
-    max_velocity: 2.0
-    type: revolute
-    axis: "1 0 0"
 
   right_wrist_pitch_joint:
-    hw_lower: -1.614429558
-    hw_upper: 1.614429558
     soft_lower: -1.614429558
     soft_upper: 1.614429558
-    max_velocity: 1.5
-    type: revolute
-    axis: "0 1 0"
 
   right_wrist_yaw_joint:
-    hw_lower: -1.614429558
-    hw_upper: 1.614429558
     soft_lower: -1.614429558
     soft_upper: 1.614429558
-    max_velocity: 1.5
-    type: revolute
-    axis: "0 0 1"               # Z 轴（偏航）
 
   # ── 右夹爪 ──
   right_dex1_1_Joint1_1:
-    hw_lower: -0.02
-    hw_upper: 0.0245
     soft_lower: -0.018
     soft_upper: 0.022
-    max_velocity: 0.05
-    type: prismatic
 
   right_dex1_1_Joint2_1:
-    hw_lower: -0.02
-    hw_upper: 0.0245
     soft_lower: -0.018
     soft_upper: 0.022
-    max_velocity: 0.05
-    type: prismatic
-
-# ================================================================
-# ── 全局安全参数 ──
-# ================================================================
-safety:
-  default_velocity_limit_rad_s: 1.0    # 保守默认值
-  soft_limit_ratio: 1.0                 # 软限位 = 硬件限位 × 1.0（仿真）
-  emergency_stop_deceleration: 5.0      # rad/s² 急停减速度
-
-# ================================================================
-# 关节名称映射（URDF 中的完整关节列表参考）
-# ================================================================
-joint_list:
-  # 底座
-  base_joints: [Left_Wheel_Joint, Right_Wheel_Joint, LZ_ot_Joint, LZ_mt_Joint,
-                LZ_it_Joint, Pitching_Joint, Yaw_Joint, torso_Joint]
-  # 头部
-  head_joints: [head_joint, logo_joint]
-  # 左臂（实际活动关节）
-  left_arm_active: [left_shoulder_pitch_joint, left_shoulder_roll_joint,
-                    left_shoulder_yaw_joint, left_elbow_joint,
-                    left_wrist_roll_joint, left_wrist_pitch_joint,
-                    left_wrist_yaw_joint]
-  # 左夹爪（prismatic）
-  left_gripper: [left_dex1_1_Joint1_1, left_dex1_1_Joint2_1]
-  # 右臂（实际活动关节）
-  right_arm_active: [right_shoulder_pitch_joint, right_shoulder_roll_joint,
-                     right_shoulder_yaw_joint, right_elbow_joint,
-                     right_wrist_roll_joint, right_wrist_pitch_joint,
-                     right_wrist_yaw_joint]
-  # 右夹爪
-  right_gripper: [right_dex1_1_Joint1_1, right_dex1_1_Joint2_1]
-  # 相机
-  camera_joints: [head_camera_base_joint, head_camera_left_joint, head_camera_right_joint,
-                  left_wrist_camera_joint, right_wrist_camera_joint,
-                  left_dex_camera_joint, right_dex_camera_joint,
-                  head_camera_left_optical_joint, head_camera_right_optical_joint,
-                  left_wrist_camera_optical_joint, right_wrist_camera_optical_joint]

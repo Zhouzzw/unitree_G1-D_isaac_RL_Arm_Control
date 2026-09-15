@@ -12,14 +12,6 @@ import torch
 from isaaclab.managers import SceneEntityCfg
 
 # 末端 / 底座 link 名（单臂 reaching：torso 锚定世界，末端取 wrist_yaw）
-_TERM_SUFFIX_TO_CMD = None  # placeholder, 无多 term 聚合
-
-
-def _frame_indices(env, asset_cfg: SceneEntityCfg, frame: str) -> torch.Tensor:
-    """取 link 在 body_w 张量中的索引。"""
-    robot = env.scene[asset_cfg.name]
-    indices, _ = robot.find_bodies(frame)
-    return indices[0]
 
 
 def quat_normalize_pos_w(q: torch.Tensor) -> torch.Tensor:
