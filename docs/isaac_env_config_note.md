@@ -90,13 +90,12 @@ python -c "import g1d_rl"                 # ✅ 纯包 import 通
 - **根因**：`pxr`/omni/carb 由 Isaac Sim 的 Kit 运行时引导注入，非普通 pip 包。
 - **解法**：必须用 `isaaclab.sh -p`（Kit 引导的 python）运行验证；裸 `python -c "import isaaclab"` 能过是因为顶层不碰 pxr。**留到 GPU 空闲的编译验证阶段**。
 
-## 四、遗留 & 下一步
+## 四、当前状态
 
-> ✅ 本节遗留已于 2026-08-22 起全部消化：G1DArm-Reach 编译验证 → 训练跑通 → 可视化联调全绿（见 PROGRESS.md 快照 / docs/pitfalls_mujoco_to_isaac.md）；CLAUDE.md 的 py3.10→3.11 与「已装毕」也已同步。
+环境已配置完成：conda `env_isaaclab`（Python 3.11）+ Isaac Sim 5.1.0.0 + IsaacLab 0.54.4（VERSION 2.3.2）
++ rsl_rl 5.0.1；`src/setup.py` 使 `pip install -e src` 可用。G1DArm-Reach 编译验证 / 训练 / 可视化 /
+真机部署均已跑通。
 
-- **唯一剩项**：等 ACT 训完释放 GPU → `isaaclab.sh -p` 拉起 Kit → 跑 `G1DArm-Reach` 核对 4 未验证点（ActionTerm/CommandTerm 接口、obs 段位、ImplicitActuatorCfg 列表、gym 注册触发）。
-- 顺带发现需更新 CLAUDE.md：py3.10→3.11；环境安装状态从「未装」→「已装毕」。
-
-## 五、一句话给后续会话
-
-环境已 100% 配好（含补上 g1d_rl 的 setup.py），唯一的墙是 GPU 被 ACT 占满；ACT 一释放即可用 `isaaclab.sh -p` 进编译验证，最快路径照 PROGRESS.md 的 4 未验证点逐条核对。
+- 日常开发口径与命令：根 `CLAUDE.md`
+- 从零重装（三条工具链）：[依赖编译指南.md](依赖编译指南.md)
+- 训练/评估/回放语义：根 `CLAUDE.md` §训练/评估语义

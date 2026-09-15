@@ -7,8 +7,8 @@
 > **成本**：RTX 4090 / 24GB **138 分/时（≈1.38 元/时）**，12 核 / 50GB 内存。
 > 本地 4060Ti 8GB 跑 512 envs，4090 24GB 可上 **1024~2048 envs**，训练快 3~5 倍。
 
-> ⚠️ **重要**：本文档早前声称「零改动」是**错误的**。2026-08-27 实际部署发现
-> 云端 pip 版 IsaacLab 与本地 git main 有 rsl_rl 配置 API 差异，**必须先打补丁**（见踩坑文档）。
+> ⚠️ **重要**：云端 pip 版 IsaacLab 与本地 git main 有 3 处 rsl_rl 配置 API 差异，
+> 上传后**必须先打补丁**：`bash scripts/apply_cloud_patch.sh`（细则见踩坑文档）。
 
 ---
 
@@ -30,7 +30,7 @@ tar czf g1d_rl_upload.tar.gz \
     --exclude='*.pyc' --exclude='*.npy' --exclude='*.npz' --exclude='*.csv' \
     --exclude='PROGRESS.md' --exclude='docs/archive' \
     --exclude='src/g1_arm_controller_rl/meshes' --exclude='src/g1_arm_controller_rl/log' \
-    src/ scripts/ assets/ config/ docs/ CLAUDE.md README.md .gitignore
+    src/ scripts/ assets/ docs/ CLAUDE.md README.md .gitignore
 ```
 
 ---
@@ -147,10 +147,10 @@ bash scripts/train_cloud.sh --num_envs 2048 --max_iterations 50000
 ## 五、下载训练结果
 
 训练产物在云端 `/root/logs/rsl_rl/<实验名>/<时间戳>/`：
-- **`model_best.pt`** —— 最优模型（BestModelOnPolicyRunner 按 episode 奖励均值落盘）
-- `model_<iter>.pt` —— 定期快照
+- `model_<iter>.pt` —— 定期快照（训练侧唯一产物）
 - `params/env.yaml` `params/agent.yaml` —— 训练配置
-- `deploy_cfg.json` —— 部署契约
+- **`model_best.pt`** —— 需在本地用 `eval_select_best.py` 逐 ckpt Play-eval 挑选后生成（ADR 0005）
+- 部署契约 json 由 `src/g1d_rl/deploy/policy_export.py` 导出到 `models/`，不在训练日志内
 
 打包下载：
 ```bash
@@ -201,7 +201,7 @@ bash scripts/play.sh --headless --num_episodes 200
 |------|------|---------|---------|
 | Isaac Sim | 5.1.0.0 | 5.1 | 5.0 |
 | IsaacLab | **2.3.2**（VERSION 文件）/ 0.54.4（python 包） | **2.3.2** | 2.2.1 |
-| 原因 | — | API 与本地完全一致，零适配 | 2.2→2.3 API 有迁移，g1d_rl 会报错 |
+| 原因 | — | 与本地同代（rsl_rl 配置 API 需打补丁，见踩坑文档） | 2.2→2.3 API 有迁移，g1d_rl 会报错 |
 
-> **镜像 100114 是 IsaacSim5.0+IsaacLab2.2.1（旧版）**，当初看错会有 API 兼容风险。
-> 用 `IsaacSim5.1+IsaacLab-2.3.2`（208/209）才是与本地对齐的正确选择。
+> 镜像 `100114` = IsaacSim5.0+IsaacLab2.2.1，与本地不同代（API 有迁移，g1d_rl 会报错）。
+> 选 `IsaacSim5.1+IsaacLab-2.3.2`（208/209）与本地对齐。

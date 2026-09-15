@@ -1,7 +1,7 @@
 # g1_arm_controller_rl 包 README（NX 上层集成参考）
 
 > **本文档随功能包部署到 NX**（`/home/unitree/qs_arm_vision/src/G1D_Arm_isaac_RL_ws/...`），供上层（视觉 / 任务编排）集成调用使用。
-> **接口单一数据源**：所有数值/语义以本文件为准，改契约须同步本文档 + 开发侧 `deploy_contract.py`。
+> **数值单一来源**：契约常量（球域 / obs / 话题 / 到位容差）以脚本 `deploy_contract.py` 为唯一定义源；本文件解释语义与用法。训练侧与部署侧两份拷贝由 `scripts/deploy_to_nx.sh` 的 cmp 门禁保证逐字节一致。
 > 训练侧交付口径（观测/奖励/球域/评估）见仓库根 `src/README.md` 上篇；仓库对外门面见根 `README.md`。
 
 > 🚨 **与参考项目 `g1_arm_controller`（Tesseract 规划版）的差异，勿混用**：
@@ -247,7 +247,7 @@ conda deactivate                       # 防 conda base py3.13 抢 python3
 ros2 launch g1_arm_controller_rl real_robot.launch.py robot_mode:=real
 ```
 
-> ⚠️ **换模型必查机器人侧脚本版本**（08-29 坑）：NX 侧脚本可能是旧版盒采样契约，须 MD5 校验三脚本 + onnx。
+> ⚠️ **换模型必查机器人侧脚本版本**：NX 侧脚本须与开发侧一致（契约三脚本 + onnx）；`scripts/deploy_to_nx.sh` 的 Step 0 门禁会在部署前自动 cmp 校验，不一致即中止。
 
 ### 8.3 初始化流程（必做！）
 
@@ -287,7 +287,7 @@ ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
 ### 9.2 真机侧（用户实机确认）
 
 - 新基线 ONNX（iter 49600）**真机部署验证通过、效果好**（球域内目标 Accepted 正常，Arm 平滑趋近目标）
-- NX 端模型 + 契约三脚本已部署就位（MD5 校验通过）
+- NX 端模型 + 契约三脚本 + smoke 脚本已部署就位（MD5 校验通过）
 - 工作区外扩 `ws_pad_m 0→0.05` 真机实测验证通过后固化为启动默认
 
 ## 10. 注意事项
@@ -327,7 +327,8 @@ src/g1_arm_controller_rl/
 ├── scripts/
 │   ├── deploy_contract.py         # ⭐ 契约单一定义源：球域/obs/话题/到位
 │   ├── rl_policy_node.py          # RL 推理节点（onnxruntime，50Hz）
-│   └── target_publisher.py        # 目标下发调试工具
+│   ├── target_publisher.py        # 目标下发调试工具
+│   └── smoke_action_arrival.py    # /arm_move 到位判定冒烟（本机 sim 三场景）
 └── urdf/g1_d.urdf                 # 机器人描述
 ```
 

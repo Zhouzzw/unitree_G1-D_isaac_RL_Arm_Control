@@ -1,14 +1,14 @@
-# G1D 机械臂 Isaac RL 工作空间 — 总览 + 部署包文档
+# G1D 机械臂 Isaac RL 工作空间 — 训练 / 评估总览
 
-> 本 README 合并两部分：**上篇 · 工作空间总览**（训练/评估/云端/环境，交付口径） + **下篇 · g1_arm_controller_rl 部署包**（NX 真机部署 + 测试链路）。
-> 术语/决策/ADR 与训练细节见 `docs/`；进度日志见 `PROGRESS.md`；静态基线见根 `CLAUDE.md`。
+> 本文件是训练侧交付口径（训练 / 评估 / 云端 / 环境）；部署包（NX 真机）专项文档见
+> [g1_arm_controller_rl/README.md](g1_arm_controller_rl/README.md)。
+> 术语 / 决策 / ADR 见 `docs/`；静态基线见根 `CLAUDE.md`。
 
 ---
 
-## 上篇 · 工作空间总览
+## 0. 交付定位
 
-
-> **交付定位**：基于 **Isaac Lab / Isaac Sim** 的 G1-D 单臂 reaching RL 训练 + 部署一体化工作空间。
+> 基于 **Isaac Lab / Isaac Sim** 的 G1-D 单臂 reaching RL 训练 + 部署一体化工作空间。
 > 训练侧产出端到端到位策略（90.9% 到位率达标），经 `policy_export` 导出 ONNX，由部署链
 > `g1_arm_controller_rl` 上 NX 真机直接控制机械臂——**不依赖 OMPL/IK 传统规划**。
 > 应用场景：高速收费站闸机卡片传递的机械臂到位。
@@ -68,7 +68,7 @@ bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs
 
 ```
 src/g1d_rl/train/train.py  ──训练──▶  models/*.pt (best)
-                                       │  ADR 0005 ✅: 训练后 Play-eval 全量挑选 best（eval_select_best.py）
+                                       │  ADR 0005: 训练后 Play-eval 全量挑选 best（eval_select_best.py）
                                        ▼
 src/g1d_rl/deploy/policy_export.py ──导出──▶  models/g1d_arm_reach_policy.onnx (+deploy_cfg.json)
                                        │  PyTorch 一致性 ~5e-05
@@ -106,7 +106,7 @@ nohup python src/g1d_rl/train/train.py --headless --task G1DArm-Reach \
 | eval 到位率 | **90.9%**（208 episodes，≥90% 验收线 ✅） |
 | mean 位置 / 姿态误差 | 4.34 cm（容差3）/ 9.05°（容差5） |
 | 到位步数 | 11.2 步 |
-| best 判据 | ✅ ADR 0005 已实现：训练后 Play-eval 全量挑选（eval_select_best.py） |
+| best 模型 | 训练后 Play-eval 全量挑选（eval_select_best.py → model_best.pt，ADR 0005） |
 | 训练配置 | PPO：lr 1e-3，5 epochs×4 mini-batch，50k iter，save 100 |
 | 部署命令限速 | 3.0 rad/s（锚定实测增量语义，见部署包 README） |
 
@@ -149,7 +149,7 @@ pip install -e src        # 安装 g1d_rl 训练包（打包定义 src/setup.py�
 1. **本地 8GB 显存**：num_envs 按显存调整（冒烟 128 / 常用 512，勿贪大）
 2. **评估勿与训练并发**：双 Isaac Kit 抢内存会卡死（本机 15.6G RAM），等等训练完单跑
 3. **GUI 可视化套内存看门狗** `gui_guard.sh`（Kit GUI 曾抖死整机）
-4. **ADR 0005 已实现**：best = 训练后 Play-eval 全量挑选（eval_select_best.py），勿再手工按训练 reward 挑 best
+4. **best 模型**：由 `eval_select_best.py` 产出 `model_best.pt`（ADR 0005）；`policy_export.py` 默认优先取它
 5. **`agent_cfg.resume` = False（上游默认，已核实）**：`train.py` 按此从零训练；续训是临时操作（云端断点续跑用过），训练新模型前确认保持 False
 6. **开发背景只维护 CLAUDE.md / PROGRESS.md**，缺失信息以这两个为准
 

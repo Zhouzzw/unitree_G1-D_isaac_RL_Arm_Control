@@ -1,8 +1,8 @@
 # CLAUDE.md — G1D 机械臂 Isaac RL 工作空间
 
 > 新工作空间的 Claude 上下文。所有 RL 开发以此为准。
-> **开发阶段背景只维护本文件，README 到最终交付时才写。**
-> **当前状态**：**新基线上真机验证通过**（08-29）：云端 50k 训练（49955 iter，4096 envs，eval 90.9% ≥90% ✅）→ **model_best(iter 49600) 导出 ONNX 上 NX 真机验证通过，效果好**；对表测试三项全绿；部署物四件套（onnx+球域契约三脚本）同步 NX 全 MD5 ✓。目标=以 shoulder_pitch 为心厚壳球域，torso 系肩心 (0.004,0.100,0.248)，**r=(0.11,0.37)** × **el∈(-60°,+60°)** × az∈(-30°,+100°)（ADR 0003）。**ADR 0004 课程+DR**（步数驱动 5 阶段 + DR 全家桶，训练全开/Play 旁路）。**ADR 0005 已实现**（09-05，85a9a3d）：best 改由训练后 Play-eval 全量挑选，eval 平均 reward 创新高才存（弃训练 reward 均值），见 [docs/adr/0005-best-model改用eval评估.md](docs/adr/0005-best-model改用eval评估.md)。**下一步**：暂无（`agent_cfg.resume` 已核实为上游默认 False，从头训练语义，无需改代码）。⚠️ 云端用 pip 版 IsaacLab 需打补丁（scripts/apply_cloud_patch.sh）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。⚠️ NX 部署物同步走一键脚本 **scripts/deploy_to_nx.sh**（rsync 部署包+onnx → NX 嵌套 ws → NX real 编译），src 改部署侧必跑。
+> **开发期背景以本文件为准；对外交付文档见根 `README.md`。**
+> **当前状态**：**新基线上真机验证通过**（08-29）：云端 50k 训练（49955 iter，4096 envs，eval 90.9% ≥90% ✅）→ **model_best(iter 49600) 导出 ONNX 上 NX 真机验证通过，效果好**；对表测试三项全绿；部署物（onnx + 契约三脚本 + smoke 脚本）同步 NX 全 MD5 ✓。目标=以 shoulder_pitch 为心厚壳球域，torso 系肩心 (0.004,0.100,0.248)，**r=(0.11,0.37)** × **el∈(-60°,+60°)** × az∈(-30°,+100°)（ADR 0003）。**ADR 0004 课程+DR**（步数驱动 5 阶段 + DR 全家桶，训练全开/Play 旁路）。**ADR 0005 已实现**（09-05，85a9a3d）：best 改由训练后 Play-eval 全量挑选，eval 平均 reward 创新高才存（弃训练 reward 均值），见 [docs/adr/0005-best-model改用eval评估.md](docs/adr/0005-best-model改用eval评估.md)。**下一步**：暂无（`agent_cfg.resume` 已核实为上游默认 False，从头训练语义，无需改代码）。⚠️ 云端用 pip 版 IsaacLab 需打补丁（scripts/apply_cloud_patch.sh）。⚠️ RTX 4060 Ti 8GB 显存小，num_envs 需按显存调整。⚠️ NX 部署物同步走一键脚本 **scripts/deploy_to_nx.sh**（rsync 部署包+onnx → NX 嵌套 ws → NX real 编译），src 改部署侧必跑。
 
 ## 文档索引
 
@@ -127,13 +127,17 @@ bash scripts/play.sh --headless --num_episodes 200
 bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs 2 --num_episodes 4
 #   看门狗：MemAvailable<1500MB 整组击杀+按脚本名补刀；「无响应」弹窗点等待（首启编译着色器一次性，缓存后秒级）
 
-# 真机部署 / sim2sim，见 external/unitree_rl_lab/README.md（Deploy 章节）
+# 真机部署：bash scripts/deploy_to_nx.sh（一键；含契约脚本一致性门禁）
+#   链路 / 接口 / 参数见 src/g1_arm_controller_rl/README.md
 ```
 
 > 项目自己的便捷脚本放 `scripts/`；框架官方脚本直接用 `external/unitree_rl_lab/scripts/`。
 
-### 训练/评估语义（2026-08-27 定稿，best 判据 08-28 改）
-- **训练侧**：`train.sh` 用 `BestModelOnPolicyRunner`（train.py 内子类化 rsl_rl `OnPolicyRunner`）落盘 `model_best.pt`。**best 判据已改（ADR 0005）**：训练中每 500 iter 跑一次 Play 版 eval（128 envs×100 eps），eval 平均 reward 创新高才覆盖 best（弃旧「训练 reward 均值」判据，训练 reward 仅作参考记录）。eval 会自动优先选它。
+### 训练/评估语义
+- **训练侧**：`train.sh` → `train.py` 只落原生 rsl_rl 定期快照 `model_<iter>.pt`（训练中不写 best）。
+- **best 判据（ADR 0005，2026-09-05 实现）**：训练结束后跑 `eval_select_best.py` —— 遍历该 run 全部
+  `model_<iter>.pt`，用 Play 版干净配置逐 ckpt 评估，按「成功率优先、并列看 mean reward」挑最优，
+  复制为 `model_best.pt`。`policy_export.py` 默认优先取该文件导出 ONNX。
 - **eval/回放侧**：`eval_reach.py` **必须走 Play 版 cfg**——弃 `hydra_task_config`（源码硬编码取训练 cfg），用 `load_cfg_from_registry(task, "play_env_cfg_entry_point")` 显式加载（对齐 unitree play.py）。Play 版旁路课程/DR、复位 mode=home、hold_state 关 → 口径可复现，与 ≥90% 基线定义一致。
 
 ### 云端 4090 训练（算力自由平台，2026-08-27 实测）

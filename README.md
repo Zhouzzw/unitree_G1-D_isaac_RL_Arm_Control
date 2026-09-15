@@ -9,7 +9,7 @@
 
 宇树 G1-D 人形机器人机械臂 **端到端强化学习到位控制** 工程：在 Isaac Lab 中用 rsl_rl PPO 训练 reaching 策略（GPU 物理引擎），导出 ONNX 后部署到机载 NX 真机，策略**直接输出关节增量**控制机械臂到位——**不依赖 OMPL / IK 传统运动规划**。应用于高速收费站闸机场景——机器人完成闸机卡片与车内用户的传递与拿取。
 
-> 🚨 **与参考项目 [unitree_G1-D_tesseract_Arm_Control](https://github.com/.../G1_D_Arm_tesseract_ws) 的核心区别**：参考项目走「Tesseract IK + OMPL 规划」传统路线、TCP 参考点在**夹爪基座** `left_dex1_1_base_link`；本项目走 **RL 端到端**、末端参考点为**腕部** `left_wrist_yaw_link`，目标位姿坐标系与朝向约定**完全不同，勿混用**（详见下文「通信接口摘要」）。
+> 🚨 **与参考项目 `G1_D_Arm_tesseract_ws`（Tesseract IK + OMPL 路线）的接口差异**：其 TCP 参考点是**夹爪基座** `left_dex1_1_base_link`；本项目末端参考点为**腕部** `left_wrist_yaw_link`，目标位姿坐标系与朝向约定不同——本项目契约见下文「通信接口摘要」。
 
 ---
 
@@ -17,7 +17,7 @@
 
 - **【2026-09-11】** `/arm_move` action **真实到位判定** + NX 真机复验通过 —— TF 真实位姿判定（位置<3cm 且姿态<5° 连续 3 拍，容差从 `deploy_contract` 注入）+ 执行超时 code=3；NX 真机 send_goal → result=0 实锤到位判据
 - **【2026-09-02】** 常量持位回退 + `/arm_move` Action 兼容接口真机跑通 —— 持位实现调整为常量持位版并部署 NX；`/arm_move` action 真机可用（到位判定见 09-11）
-- **【2026-08-29】** 新基线模型 NX 真机部署验证通过 —— 云端 50k 训练 best 模型（iter 49600）导出 ONNX 上真机验证**效果好**；部署物四件套（onnx + 球域契约三脚本）MD5 全校验
+- **【2026-08-29】** 新基线模型 NX 真机部署验证通过 —— 云端 50k 训练 best 模型（iter 49600）导出 ONNX 上真机验证**效果好**；部署物（onnx + 契约三脚本 + smoke 脚本）MD5 全校验
 - **【2026-08-29】** 云端 50k 全量训练完成 + eval 新基线 —— **到位率 90.9% ≥ 90% 验收线**，课程 + 域随机化全程推进零 NaN
 
 ---
@@ -27,7 +27,7 @@
 1. **GPU 并行端到端训练** — Isaac Lab + rsl_rl PPO，任务 `G1DArm-Reach`（单臂 reaching），4090 上 4096 envs 并行，5 阶段步数驱动课程 + DR 全家桶（ADR 0004）
 2. **球域目标采样** — 目标按「以 shoulder_pitch 为心、半径 0.11~0.37 m × 仰角 ±60° × 方位角 −30°~+100°」厚壳球域采样/过滤（ADR 0003），训练 = 部署同一只球
 3. **ONNX 导出一键部署** — best 模型 → ONNX（PyTorch 一致性 ~5e-5），部署契约（球域/观测/话题）单一来源 `deploy_contract.py`，杜绝 sim2real 口径漂移
-4. **NX 真机直接控制** — onnxruntime 推理 50Hz 输出 7 维 Δq → Unitree SDK2 DDS 下发电机；无规划节点，链路短
+4. **NX 真机直接控制** — onnxruntime 推理 50Hz 输出 7 维 Δq → Unitree SDK2 DDS 下发电机；策略直接输出关节增量
 5. **sim / real 双模式 + 安全层** — 目标球域过滤 + 关节硬限幅 + 命令限速（默认 3.0 rad/s）；停止走软停缓降失能，**不坠落**
 6. **Action 兼容接口** — `/arm_move` action 兼容上层既有调用习惯（内部转发 RL 链）；到位 = TF 真实位姿连续 3 拍命中（位置<3cm 且姿态<5°），真机验证通过
 
@@ -149,7 +149,7 @@ G1D_Arm_isaac_RL_ws/
 │   │   ├── tasks/manipulation/  # 任务注册 + mdp(obs/reward/action) + agents(PPO)
 │   │   ├── train/               # train.py（rsl_rl PPO，best 落盘）
 │   │   ├── eval/                # eval_reach.py / calibrate_workspace.py
-│   │   └── deploy/              # policy_export.py（ONNX 导出）
+│   │   └── deploy/              # 部署契约 + ONNX 导出 + 推理/对表脚本
 │   └── g1_arm_controller_rl/    # 📦 部署包（ROS2，NX 真机）⭐ → 见其 README
 │       ├── scripts/             # deploy_contract.py / rl_policy_node.py / target_publisher.py
 │       ├── launch/ · action/ · urdf/ · config/ · src/ · meshes/
@@ -205,7 +205,7 @@ G1D_Arm_isaac_RL_ws/
 | Action 卡 `Waiting for an action server...` | DDS 域不一致：launch 与调用方终端必须同域同 RMW |
 | 手发抖 / 偶发震颤 | 见「已知问题」：已回退常量持位版；尚未根治则走策略侧到位冻结方向 |
 | 上电后发远目标动作怪异 | 先初始化准备位再发工作目标（手臂下垂 = 奇异起点） |
-| 训练 eval 到位率低 | 检查模型是否为 best（iter 49600）而非终点模型；ADR 0005 已实现（训练后 eval_select_best 自动挑 best），无手工判据 |
+| 训练 eval 到位率低 | 确认用的是 `eval_select_best.py` 产出的 `model_best.pt`（ADR 0005；`policy_export.py` 默认优先取它），而非终点快照 |
 | NX 报 `rclpy._rclpy` 找不到 | conda base py3.13 抢 python3 → `conda deactivate`（launch 已绝对路径免疫） |
 
 ---
@@ -217,7 +217,7 @@ G1D_Arm_isaac_RL_ws/
 | [docs/依赖编译指南.md](docs/依赖编译指南.md) | ⭐ **从零构建权威入口**：训练侧 IsaacLab / 云 4090 / 部署侧 ROS2 三条工具链 + DDS 一致性 + 坑速查 |
 | [src/g1_arm_controller_rl/README.md](src/g1_arm_controller_rl/README.md) | ⭐ **部署包深文档（15 章，单一数据源）**：架构 / 接口 / 球域契约 / 参数 / 工作流 / 初始化协议 / 真机测试链路 / 已知问题 |
 | [src/README.md](src/README.md) | 训练侧工作空间总览（训练/评估/云端/环境交付口径）+ 文档导航 |
-| [CLAUDE.md](CLAUDE.md) | 开发上下文基线：架构决策、话题参数表、USD 转换规则、云端训练手册 |
+| [CLAUDE.md](CLAUDE.md) | 开发上下文基线：架构决策、训练/评估口径、USD 转换规则、云端训练手册 |
 | [PROGRESS.md](PROGRESS.md) | 开发进度快照（跨会话恢复用，不入 git） |
 | [docs/adr/](docs/adr/) | 架构决策记录（0003 球域 / 0004 课程DR / 0005 best 判据） |
 

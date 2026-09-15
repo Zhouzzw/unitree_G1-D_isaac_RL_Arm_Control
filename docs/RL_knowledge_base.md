@@ -1,8 +1,8 @@
 # RL 开源知识库 — G1D 机械臂 Isaac 训练（调研纪要）
 
-> 调研时间：2026-08-20。目的：为 `/grill-with-docs` 明确需求提供输入。
-> 结论速览：**unitree_rl_lab 无 manipulation 任务，需仿照其包结构自建**（骨架已按此搭建）；
-> G1D = G1 人形**左臂单臂**（7 DOF + 软手，fix_base），资产取自 unitree 官方 G1 描述。
+> 调研纪要（2026-08-20 时点）；所列问题均已决议，结论见 `docs/adr/` 与根 `CLAUDE.md`。
+> 结论速览：**unitree_rl_lab 无 manipulation 任务，需仿照其包结构自建**（已按此落地）；
+> G1D = G1 人形**左臂单臂**（7 DOF + 软手，fix_base）。
 
 ## 1. 核心结论
 
@@ -30,7 +30,7 @@ G1D 机械臂 = G1 人形机器人的**左臂**，作为单臂固定在 torso �
 - 参考项目（mujoco）任务为 **reaching（含末端朝向）**；策略曾为达成大朝向目标调整 wrist_yaw。
 - 参考 PD 参数可作为 Isaac 隐式执行器（stiffness/damping）初始值。
 
-### 1.3 资产来源（三选一，待 grill 确认）
+### 1.3 资产来源（已决议：复用参考项目 mesh → USD，ADR 0002）
 | 方式 | 来源 | 说明 |
 |------|------|------|
 | A. URDF（推荐，IsaacSim≥5.0） | `unitreerobotics/unitree_ros` → `robots/g1_description/`（`g1_29dof_with_hand_rev_1_0.urdf`） | 需裁剪出左臂链 + 固定 base |
@@ -58,7 +58,7 @@ G1D 机械臂 = G1 人形机器人的**左臂**，作为单臂固定在 torso �
 - `isri-aist/g1_description` — 第三方 G1 URDF（含单独手臂定义）
 - `isaac-sim/IsaacGymEnvs` — 旧版 IsaacGym 环境（rl_examples 可参考 reach）
 
-## 3. 待 grill 明确的设计问题（调研发现的关键决策点）
+## 3. 关键设计问题（均已决议，结论见 ADR / CLAUDE.md）
 
 1. **任务范围**：纯 reaching（末端位置+朝向）？还是要抓取（含软手/灵巧手接触）？
 2. **动作空间**：关节位置增量（Δq，参考 franka）vs 绝对角度 vs 任务空间（末端速度）？
@@ -70,9 +70,9 @@ G1D 机械臂 = G1 人形机器人的**左臂**，作为单臂固定在 torso �
 7. **部署链路**：Isaac 训练 → ONNX 导出 → ROS2 节点（参考项目已有 export_onnx.py + rl_policy_node 模式）。
 8. **训练入口**：自建 train.py 支持 `G1DArm-*` 任务（放 scripts/ 或 src/g1d_rl/train/）。
 
-## 4. 环境安装要点（已记录于 CLAUDE.md / unitree_rl_lab README）
+## 4. 环境安装要点
+
+从零构建的权威入口：`docs/依赖编译指南.md`（三条工具链 + DDS 一致性 + 坑速查）。
 
 - Isaac Lab 官方安装指南（IsaacSim 5.x + IsaacLab 2.3.x，conda env_isaaclab）
 - `./unitree_rl_lab.sh -i` 编辑安装（pip install -e source/unitree_rl_lab）
-- 资产配 `UNITREE_ROS_DIR` / `UNITREE_MODEL_DIR`（source/unitree_rl_lab/unitree_rl_lab/assets/robots/unitree.py）
-- ⚠️ 本机暂无 isaaclab 安装、无 conda env，需先装 Isaac Lab（RTX 4060 Ti 8GB）

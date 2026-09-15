@@ -45,4 +45,4 @@
 - `g1_left_arm.xml`      参考单臂定义（文本，入库）
 - `g1_d.urdf`            整机权威参考源（文本，入库；v2 迁移清单见上）
 - `meshes/*.STL`         11 个左臂 mesh（二进制，gitignore）
-- `convert_arm_to_usd.py` 单臂转换器（✅ 已验证：编译全绿+冒烟过；v2 时由 URDF 路线接替退役）
+- `convert_arm_to_usd.py` 单臂转换器（现役生成器：免 Kit 可跑，产物经 FK 数值验收）

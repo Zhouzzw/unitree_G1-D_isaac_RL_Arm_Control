@@ -17,8 +17,8 @@ ImportError: cannot import name 'handle_deprecated_rsl_rl_cfg' from 'isaaclab_rl
 **根因**：该函数是 **IsaacLab git main（本地 2.3.2+dev）新增**的 deprecated cfg 迁移 API。
 云端 pip 版 `isaaclab_rl`（2.3.2.post1）的 `utils.py` 没有它（其 `__init__.py` 也不导出）。
 
-**解法**（train.py 优雅降级）：本项目 agent_cfg 已是新格式（actor+critic+obs_groups），
-迁移本就无需执行。try/except 导入，缺失时跳过：
+**解法**：本项目 agent_cfg 已是新格式（actor+critic+obs_groups），迁移函数非必需。
+`train.py` 用 try/except 导入，云端缺该 API 时跳过：
 ```python
 try:
     from isaaclab_rl.rsl_rl import handle_deprecated_rsl_rl_cfg
@@ -28,7 +28,10 @@ except ImportError:
 if handle_deprecated_rsl_rl_cfg is not None:
     agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, installed_version)
 ```
-✅ 已写入 `src/g1d_rl/train/train.py`（try/except + None 保护）。
+
+**现状**：`src/g1d_rl/train/train.py` 保留该保护（两种环境均可导入）。
+注意它与坑 3 的文件覆盖方案**互补而非二选一**——覆盖 `utils.py` 是为了拿到
+`RslRlMLPModelCfg` 等新类（见坑 2），该函数本身仍需调用以清理 deprecated 字段。
 
 ---
 
@@ -69,8 +72,9 @@ TypeError: MLPModel.__init__() got an unexpected keyword argument 'stochastic'
 2. 本项目 agent_cfg 里 actor **用的是 `distribution_cfg`（新格式）**，但 `RslRlMLPModelCfg` 类里 `stochastic` 字段默认 `MISSING`——**MISSING 字段在 `to_dict()` 时会被排除**，所以本地 cfg 里本来没有 stochastic。
 3. 但 `handle_deprecated_rsl_rl_cfg` 的 `_update_distribution_cfg` 会**删除** `stochastic` 字段（即使它是 MISSING），确保后续构造不残留。
 
-**解法**：不能简单跳过迁移函数——它负责清理 deprecated 字段。正确做法是**把本地 `utils.py`（含完整 `handle_deprecated_rsl_rl_cfg`）也覆盖到云端**，让 train.py 恢复原调用（去掉 try/except 降级）。
-✅ 已覆盖 `utils.py`，恢复 train.py 原调用逻辑后冒烟跑通（500 iter 零 NaN）。
+**解法**：不能只跳过迁移函数——它负责清理 deprecated 字段。正确做法是**把本地 `utils.py`（含完整 `handle_deprecated_rsl_rl_cfg`）也覆盖到云端**（`scripts/cloud_patch/` + `apply_cloud_patch.sh`），覆盖后该函数可用，`train.py` 的 try/except 保护仍保留（云端未打补丁时也能导入）。
+
+**现状**：`utils.py` 等文件已覆盖，冒烟 500 iter 零 NaN。
 
 ---
 
@@ -134,8 +138,9 @@ cd /root && tar xzf g1d_rl_upload.tar.gz
 echo Yes | python -c "import isaacsim"
 pip uninstall -y rsl-rl-lib && pip install "rsl-rl-lib==5.0.1"
 
-# 4. 打 isaaclab_rl 补丁（本地 4 文件覆盖云端；train.py 已内置降级，可二选一）
-#    推荐：train.py 已有 try/except 降级，坑2 的 4 文件仍需覆盖（RslRlMLPModelCfg 等必须有）
+# 4. 打 isaaclab_rl 补丁（本地文件覆盖云端；scripts/apply_cloud_patch.sh 已封装此步）
+#    train.py 的 try/except 保护保留（缺 API 时可导入），但坑 2/3 的文件覆盖仍必需
+#    （RslRlMLPModelCfg 等新类只有覆盖后才有）
 RLDIR=/opt/conda/envs/isaaclab/lib/python3.11/site-packages/isaaclab/source/isaaclab_rl/isaaclab_rl/rsl_rl
 # 从本地补丁包解压覆盖（含 __init__/rl_cfg/rnd_cfg/symmetry_cfg/utils）
 tar xzf patch_rsl_cfg2.tar.gz -C $RLDIR/

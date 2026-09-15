@@ -16,7 +16,7 @@ from isaaclab_rl.rsl_rl import (
 
 @configclass
 class BasePPORunnerCfg(RslRlOnPolicyRunnerCfg):
-    """默认 PPO 超参（占位，待任务定后调整）。"""
+    """G1DArm-Reach PPO 超参（与 50k 训练实际使用一致）。"""
 
     num_steps_per_env = 24
     max_iterations = 50000
