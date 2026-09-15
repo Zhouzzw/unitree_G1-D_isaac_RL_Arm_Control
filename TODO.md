@@ -12,7 +12,6 @@
 ## P3 技术债 / 工程化
 - [ ] **URDF 死引用** —— `urdf/g1_d.urdf` 有 28 处引用不存在的 `meshes/dex1_1/*.STL`（目录缺失），以及指向旧包名 `g1_arm_controller` 的 `gz_ros2_controllers.yaml`（本包无此文件）。改 URDF 会动 NX 端 TF 树，需先确认 robot_state_publisher 是否受影响
 - [ ] **meshes 资产瘦身** —— 72 个 STL 中约 49 个未被 URDF 引用（约 45MB），仍随 `CMakeLists` 的 `install(DIRECTORY meshes)` 全量同步到 NX
-- [ ] **C++ real 分支待 NX 复验** —— `disableArm` 删除、`init` 签名简化涉及 `#ifdef G1_REAL_ROBOT` 分支，本机 sim 编译不覆盖（2026-09-15 批次 A 改动）
 
 ## P4 远期 / 调研
 - [-] docker/dev 容器 —— 已否决：依赖走 conda + 云平台镜像，无重复建环境需求
