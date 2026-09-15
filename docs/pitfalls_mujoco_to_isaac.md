@@ -217,7 +217,7 @@
 | armature | 0.01 | 缺失即 NaN（腕 link 惯量 ~5e-5） |
 | PD | kp 200-40 分级 / kd 分级 | 真机对齐值，来自参考 XML，勿动 |
 | 自碰撞 | 8 body × 28 对全互斥 | FilteredPairsAPI |
-| 冒烟性能 | ~34k steps/s（512 env，iter 0.35s） | RTX 4060 Ti 8GB；8-22 塌缩资产基线 4942 steps/s@64env 已作废 |
+| 冒烟性能 | ~34k steps/s（512 env，iter 0.35s） | RTX 4060 Ti 8GB |
 | episode | 满 400 步，time_out=1.0，零 NaN | 8-24 关节帧+驱动修复后有效冒烟（reward -8.71→-8.04@30iter 正常起步） |
 | 到位判据 | 位置误差<3cm 且姿态误差<5° | 继承自参考项目（决策 16）；部署节点**每拍从实测位重算命令**（锚实测，见 §4.2），到位无需冻结/积分器防护 |
 

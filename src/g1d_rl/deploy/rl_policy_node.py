@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """G1DArm-Reach RL 策略 ROS2 节点（Python 版，onnxruntime 推理）。
 
-复刻老项目 rl_policy_node_py.py / rl_policy_node.cpp 的链路骨架，
-观测/动作语义按新 Isaac 训练侧重写（关键差异见 deploy_contract.compose_obs 注释）：
+观测/动作语义按 Isaac 训练侧口径实现（关键约定见 deploy_contract.compose_obs 注释）：
 
     /joint_states + /target_pose (+TF torso<-left_wrist_yaw_link)
         → 组 28 维 obs（deploy_contract.compose_obs）
@@ -11,15 +10,14 @@
         → q_cmd = clip(q_实测 + clamp(DQ_MAX·act, ±v_lim·dt), 限位)
         → 发布 /planned_joint_trajectory_L（2 点，喂现役 g1_arm_controller 分臂话题）
 
-与老 MuJoCo 部署节点的语义差异（勿按老代码改回！）：
-    1. ee = left_wrist_yaw_link 本体原点（无 site EE_OFFSET [0.0415,0.003,0] 补偿）
-    2. ee_pos 单偏移：TF lookup(torso<-ee) 直接给「ee 在 torso 系坐标」，
-       无老训练双偏移 (ee-torso)-torso 的复刻
+语义要点（与训练侧严格对齐）：
+    1. ee = left_wrist_yaw_link 本体原点（无 site 偏移补偿）
+    2. ee_pos 单偏移：TF lookup(torso<-ee) 直接给「ee 在 torso 系坐标」
     3. 动作锚定当前实测关节角（训练 JointDeltaPositionAction 同款：
-       target = clip(current_q + dq_max·act)），非老版跨步累积 q_target——
-       命令每拍从实测位重算，PD 跟踪误差自校正，无需到位冻结/积分器漂移防护
+       target = clip(current_q + dq_max·act)）——命令每拍从实测位重算，
+       PD 跟踪误差自校正，无需积分器状态或到位冻结
 
-安全层（继承老 C++ 节点决策 11）：目标工作空间过滤 + 命令限速 + 可选动作 EMA。
+安全层：目标工作空间过滤 + 命令限速 + 可选动作 EMA。
 
 用法（机器人侧 NX，ROS2 环境）:
     ros2 run 需要 python 包；台架直接跑亦可:
@@ -95,8 +93,8 @@ class Rl_Policy_Node:
         self._traj_pub = self._node.create_publisher(
             JointTrajectory, dc.TOPIC_TRAJECTORY_LEFT, qos)
 
-        # TF：robot_state_publisher 广播 torso<-wrist（Foxy 兼容 spin_thread=False，
-        # 老项目坑：True 会自建 executor 与 main 冲突）
+        # TF：robot_state_publisher 广播 torso<-wrist。spin_thread=False：True 会让
+        # TransformListener 自建内部 executor，与主 spin 冲突（Foxy/Humble 均如此）
         self._tf_buffer = Buffer()
         self._tf_listener = TransformListener(self._tf_buffer, self._node, spin_thread=False)
 
@@ -141,7 +139,7 @@ class Rl_Policy_Node:
             return
         self._goal_pos = pos
         self._goal_quat = dc.quat_normalize_pos_w([o.w, o.x, o.y, o.z])
-        # 新动作锚定实测位，无积分器状态需复位（老节点此处要重置 q_target 累积基准）
+        # 动作锚定实测位 → 无积分器状态需要复位
         self._node.get_logger().info(
             f"新目标: ({p.x:.3f}, {p.y:.3f}, {p.z:.3f}), "
             f"quat=({o.w:.3f}, {o.x:.3f}, {o.y:.3f}, {o.z:.3f})")
@@ -179,7 +177,7 @@ class Rl_Policy_Node:
             self._sess.run(None, {self._in_name: obs.reshape(1, -1)})[0]).ravel()
 
         # 3. 可选动作 EMA（部署侧平滑；滤波在增量之前，颤振不进位置命令。
-        #    首拍直通，避免初始大动作被衰减导致响应迟钝——老节点同款）
+        #    首拍直通，避免初始大动作被衰减导致响应迟钝）
         if self._alpha > 0.0:
             if self._act_filtered is None:
                 self._act_filtered = act.copy()
@@ -190,7 +188,7 @@ class Rl_Policy_Node:
 
         # 4. 增量限速 + 锚定实测位（训练 JointDeltaPositionAction 同款语义：
         #    target = clip(current_q + dq_max*act)。v_lim 把每拍增量压到机械臂
-        #    能跟随的速度内，位置误差持续收敛——老项目决策 11 实证必要）
+        #    能跟随的速度内，位置误差持续收敛——限速是收敛的必要条件）
         dq_step = self._dq_max * act
         if self._v_lim > 0.0:
             dq_step = np.clip(dq_step, -self._v_lim * dc.CONTROL_DT,

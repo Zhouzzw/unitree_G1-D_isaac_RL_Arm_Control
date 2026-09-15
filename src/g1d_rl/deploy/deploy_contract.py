@@ -117,12 +117,11 @@ def quat_from_rx_rz(roll, theta):
 def compose_obs(q, dq, ee_pos_torso, ee_quat, goal_pos, goal_quat):
     """组 28 维观测向量（float32），语义严格对齐训练 mdp/observations.py。
 
-    与老 MuJoCo 部署节点的两处关键差异（勿按老代码复刻！）：
-        1. ee_pos = 末端相对 torso 的单偏移 (ee - root)，无「双偏移」
-           （老训练侧有 (ee-torso)-torso 的双偏移 bug 被部署复刻；
-             新 Isaac 训练 ee_pos_torso = body_pos_w - root_pos_w 单偏移）
-        2. 无 EE_OFFSET site 补偿——新训练末端 = left_wrist_yaw_link 本体原点，
-           不再是 MuJoCo site left_wrist_end（老项目有 [0.0415,0.003,0] 偏移）
+    两处必须遵守的 obs 语义（与训练 mdp/observations.py 严格一致）：
+        1. ee_pos = 末端相对 torso 的单偏移 (ee - root)，即 body_pos_w - root_pos_w，
+           不叠加二次偏移
+        2. 无 site 偏移补偿——末端 = left_wrist_yaw_link 本体原点，
+           不使用任何 TCP 偏移（如 [0.0415, 0.003, 0]）
 
     Args:
         q:            当前关节角 (7,) rad

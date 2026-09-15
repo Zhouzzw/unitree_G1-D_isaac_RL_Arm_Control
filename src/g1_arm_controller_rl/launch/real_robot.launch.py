@@ -96,9 +96,8 @@ def generate_launch_description():
     declare_action_smooth = DeclareLaunchArgument(
         'action_smooth', default_value='0.0',
         description='部署侧动作低通滤波 EMA 系数 α（0=关闭默认，1=全平滑）。'
-                    '08-13 真机实测：滤波只平滑小颤振、治不了到位发散（积分器 windup），'
-                    '且给环路加相位滞后。主修复是 target_freeze_enable。如需二次平滑再开'
-                    '（0.7~0.9）')
+                    '实测：滤波只平滑小颤振、治不了到位发散，且给环路加相位滞后。'
+                    '默认关；如需二次平滑可开（0.7~0.9）')
 
     declare_robot_mode = DeclareLaunchArgument(
         'robot_mode', default_value='real',
@@ -181,7 +180,7 @@ def generate_launch_description():
     # 订阅 /target_pose + /joint_states + TF(torso<-ee) → ONNX 推理 →
     # 发布 /planned_joint_trajectory_L（2 点流式，喂 robot_interface_node）
     # velocity_limit_rad_s: 命令限速在 rl_policy 侧（每帧 ≤ limit·dt）。
-    # 老 C++ 版 rl_policy_node（MuJoCo 语义）不复用，故此处 python3 直启。
+    # 策略节点为 python（onnxruntime 推理），此处用系统 python3 直启。
     # ⚠️ 必须用系统 python 绝对路径：NX shell 里 conda (base) 自动激活时裸
     # 'python3' 解析到 miniconda py3.13，Foxy rclpy 的 C 扩展是按系统
     # py3.8 编的 → ModuleNotFoundError。两机 /usr/bin/python3 均带齐依赖

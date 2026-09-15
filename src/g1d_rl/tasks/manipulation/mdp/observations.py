@@ -41,7 +41,7 @@ def joint_pos_norm(env, asset_cfg: SceneEntityCfg):
 
 
 def joint_vel(env, asset_cfg: SceneEntityCfg):
-    """关节速度 rad/s（依赖 AssetInverseKinematics? 直接 dq）。"""
+    """关节速度 rad/s（直接读 robot.data.joint_vel[:, joint_ids]）。"""
     robot = env.scene[asset_cfg.name]
     return robot.data.joint_vel[:, asset_cfg.joint_ids]
 

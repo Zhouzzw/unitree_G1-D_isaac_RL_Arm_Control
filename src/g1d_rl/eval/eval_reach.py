@@ -58,10 +58,7 @@ def _collect_records(env, policy, num_episodes, device,
     gui_beat: 非 None 时每步 sleep 到该周期（GUI 匀速播放）；should_continue: 非 None 时每步
     检查是否继续（GUI 点 X 中断）。headless 纯评估两者都不传。
 
-    ⚠️ reset 与 step 须在同一 inference_mode 块内（对齐 rsl_rl rollout）：否则单 env 多次评估
-    （eval_select_best 换 ckpt）时，上次 step 产出的 inference buffer 被下次 reset 在 inference_mode
-    外 inplace → 报 "Inplace update to inference tensor outside InferenceMode"。实测 49600 成功、
-    49700 起全失败的根因（2026-09-05）。
+    ⚠️ reset 与 step 须在同一 inference_mode 块内（原因见函数内注释）。
     """
     n_env = env.num_envs if hasattr(env, "num_envs") else env.unwrapped.num_envs
     first_hit = np.zeros(n_env, dtype=bool)
@@ -71,10 +68,10 @@ def _collect_records(env, policy, num_episodes, device,
     step_of_ep = np.zeros(n_env, dtype=int)
 
     # reset 与 step 统一包在 inference_mode 内（对齐 rsl_rl rollout）。关键：若 reset 在
-    # inference_mode 外执行，会对上次 step（inference_mode 内）产出的 inference buffer inplace
-    # （如 events.reset_arm_joints → write_joint_state_to_sim → velocity buffer），报
+    # inference_mode 外执行，会对上次 step（inference_mode 内）产出的 inference buffer 做 inplace
+    # 修改（如 events.reset_arm_joints → write_joint_state_to_sim → velocity buffer），报
     # "Inplace update to inference tensor outside InferenceMode"。单跑一次不炸（buffer 全新），
-    # 但 eval_select_best 同 env 连续评估多个 ckpt 时第二个起必炸（实测 2026-09-05）。
+    # 但同一 env 连续评估多个 ckpt（eval_select_best）时第二个起必炸。
     with torch.inference_mode():
         obs, _ = env.reset()
         obs = obs.to(device=device)
@@ -181,7 +178,7 @@ def main():
     parser.add_argument("--task", type=str, default="G1DArm-Reach")
     parser.add_argument("--checkpoint", type=str, default=None, help="显式 checkpoint；缺省取最新")
     AppLauncher.add_app_launcher_args(parser)
-    # 无 hydra 装饰器：直接解析全部自定义参数（不再需要 parse_known_args + sys.argv 重写）
+    # 无 hydra 装饰器：直接解析全部自定义参数
     args_cli = parser.parse_args()
     args_cli.enable_cameras = False
 
@@ -232,8 +229,7 @@ def main():
                 print("[Error] 未找到 logs/rsl_rl/G1DArm-Reach/*/，请先训练或 --checkpoint 指定")
                 return
             # 优先取 best（由 eval_select_best.py 训练后 Play-eval 产出，见该脚本 / ADR 0005）；
-            # 无 best 时数值排序取最新——lexicographic sort 会把 model_9900 排到
-            # model_49999 之后（'9'>'4'），导致取到中途策略（8-25 曾误用 9900 算出 70.1%）。
+            # 无 best 时按迭代号数值排序取最新——字典序会把 model_9900 排到 model_49999 之后。
             best_path = os.path.join(runs[-1], "model_best.pt")
             if os.path.isfile(best_path):
                 ckpt = best_path
@@ -270,7 +266,7 @@ def main():
         )
         records = summary["records"]
 
-        # --- 失败模式诊断（8-25：71.1% 平台化——判「不可达目标子集」还是「姿态整形缺失」）---
+        # --- 失败模式诊断（判「不可达目标子集」还是「姿态整形缺失」）---
         fails = [r for r in records if not r["success"]]
         if fails:
             fp = np.array([r["pos_err"] for r in fails])
@@ -319,7 +315,7 @@ def main():
                 print(f"  目标{name}三分箱失败率: {'  '.join(cells)}", flush=True)
 
         # 可视化检验核心 UX：仅 GUI 模式下跑完保持窗口可交互；headless 无窗口，
-        # is_running() 永远 True 会无限空转（曾误判为卡死），故 headless 直接跳过。
+        # is_running() 永远 True 会无限空转，故 headless 直接跳过。
         # GUI 下点 X → is_running() 翻 False → 循环退出 → __main__ os._exit 硬退
         if not args_cli.headless:
             print("\n[INFO] 评估完成——场景保持可交互，可自由拖动/缩放视角检查；点窗口 X 关闭", flush=True)
@@ -332,7 +328,6 @@ def main():
 
 if __name__ == "__main__":
     simulation_app = main()
-    # 本机实证 close() 优雅关闭会挂死（8-25：headless exit=124 被 timeout 杀；GUI 点 X 后
-    # 同样卡死在关窗流程 → 窗体冻结、进程僵住，只能命令行杀）。结果在此之前已 flush 落盘，
-    # 故直接 os._exit 硬退——进程一死窗口随之消失，点 X 即刻生效。
+    # 本机 close() 优雅关闭会挂死（headless 被 timeout 杀；GUI 点 X 后同样卡在关窗流程）。
+    # 结果在此之前已 flush 落盘，故直接 os._exit 硬退——进程退出后窗口随之消失。
     os._exit(0)

@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """把参考 g1_left_arm.xml + 11 个 STL 装配成单臂 USD（Isaac Lab 资产）。
 
-状态（2026-08-22）：✅ **已验证现役 v1 生成器**——M1/M2/M3 编译验证全绿 + 30iter 训练冒烟通过
-（4942 steps/s、零异常终止），产物 g1d_left_arm.usd 已入库 assets/robots/g1d/。
+产物 g1d_left_arm.usd 已入库 assets/robots/g1d/（经编译验证 + FK 数值验收 + 训练冒烟）。
 XML 解析层可独立 dry-run（免 pxr）；USD 装配层需 pxr 环境
 （推荐 source scripts/usd_env.sh 免 Kit 秒级迭代；运行时正确性用 scripts/verify_compile.py 复核）。
 
@@ -16,8 +15,7 @@ XML 解析层可独立 dry-run（免 pxr）；USD 装配层需 pxr 环境
 torso 经 FixedJoint 锚定世界（fix_base）；8 body 全对 FilteredPairsAPI 自碰撞互斥
 （28 对——PhysX 不像 MuJoCo 自动过滤直连父子）。踩坑规则全表见 docs/pitfalls_mujoco_to_isaac.md。
 
-v2 权威路线：整机 g1_d.urdf（同目录，2026-08-22 实证与 xml 同源）走官方 URDF importer，
-届时本脚本退役为历史文档——迁移清单见同目录 README.md「路线 2」。
+整机 g1_d.urdf（同目录，与 xml 同源）是官方 URDF importer 路线的素材，见同目录 README.md「路线 2」。
 """
 from __future__ import annotations
 
@@ -157,9 +155,8 @@ def _set_joint_frame(prim, pos0, rot0, pos1=(0.0, 0.0, 0.0), rot1=(1.0, 0.0, 0.0
     """写关节双端帧 physics:localPos0/localRot0（body0 侧）与 localPos1/localRot1（body1 侧）。
 
     **关键**：PhysX FK 全按关节帧算，link/joint prim 上的 Xform op 求解器**不读**
-    ——帧缺失（恒 identity）= 子 link 塌缩进父级原点（8-22 可视化首验现形：
-    臂嵌躯干；dof/限位/step 数值验证全绿也查不出）。rot 为 (w,x,y,z)，与
-    mujoco quat / Gf.Quatf 同序；localRot 类型 quatusd 必须显式声明。
+    ——帧缺失（恒 identity）= 子 link 塌缩进父级原点，且 dof/限位/step 数值验证不会报错。
+    rot 为 (w,x,y,z)，与 mujoco quat / Gf.Quatf 同序；localRot 类型 quatusd 必须显式声明。
     """
     from pxr import Gf, Sdf
 
@@ -173,8 +170,8 @@ def _apply_joint_limits(prim, low: float, high: float):
     """对 joint prim 施加限位（physics:lowerLimit / physics:upperLimit）。
 
     **关键 1**：`RevoluteJoint` schema 的内建属性名是 `physics:lowerLimit`/`physics:upperLimit`
-    （custom=False），而非 `physics:lowLimit`/`physics:highLimit`。后者是不存在的自定义属性，
-    PhysX 读不到 → 关节限位退化为 ±3.4e38。这是 8-22 卡点「限位无界」的真正根因。
+    （custom=False）；`physics:lowLimit`/`physics:highLimit` 是不存在的自定义属性，
+    PhysX 读不到 → 关节限位退化为 ±3.4e38。
 
     **关键 2**：usdPhysics joint 角度限位单位是**度（degrees）**，而 XML `range` 是**弧度**。
     直接写 rad 会被 PhysX 当度→转弧，限位缩小 ~57.3 倍（实测 shoulder_pitch -3.089rad
@@ -187,14 +184,12 @@ def _apply_joint_limits(prim, low: float, high: float):
 def _apply_joint_drive(prim, jname: str, kp_map: dict, kd_map: dict, effort: float):
     """对 joint prim 施加位置驱动（UsdPhysics.DriveAPI angular 多实例通道）。
 
-    **关键（8-24 驱动失效根因）**：drive 属性全名必须是 `drive:angular:physics:*`
+    **关键**：drive 属性全名必须是 `drive:angular:physics:*`
     （DriveAPI 多实例命名空间在前、physics 在后，Apply("angular") 自动维护
-    apiSchemas），type 合法 token 只有 force/acceleration。此前误写成
-    `physics:drive:angular:*` + type="rotational"——属性名与类型双错 → PhysX
-    建关节时根本没创建 drive：位置目标照常进 tensor API 但无人消费
-    （get_dof_actuation_forces 恒 0、关节冻结）；Isaac Lab reset 时
-    set_dof_stiffnesses 也救不回（USD 无合法 DriveAPI → PhysX 不挂驱动）。
-    实测诊断脚本 scripts/diag_drive.py 实验 C 现形。
+    apiSchemas），type 合法 token 只有 force/acceleration。写错（如
+    `physics:drive:angular:*` + type="rotational"）→ PhysX 建关节时不会创建 drive：
+    位置目标照常进 tensor API 但无人消费（get_dof_actuation_forces 恒 0、关节冻结），
+    Isaac Lab reset 的 set_dof_stiffnesses 也救不回。诊断脚本见 scripts/diag_drive.py。
 
     **单位**：USD drive 刚度/阻尼是每度制（N·m/deg、N·m·s/deg——IsaacLab
     schemas.py 写入前 ×π/180 同规则）；XML kp/kd 是 rad 制 → 写入前换算。
@@ -307,7 +302,7 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         """link 本地位姿 = T(pos)·Q(quat)（mujoco body quat wxyz → Gf.Quatd）。
 
         独立 xformOp 写 translate+orient，避免 XformCommonAPI 的欧拉角损坏任意四元数
-        （参考 XML 8 个 link 含非单位 quat，之前只写 translate 曾导致运动链姿态错误）。
+        （参考 XML 8 个 link 含非单位 quat，只写 translate 会丢姿态）。
         """
         xform.ClearXformOpOrder()
         t_op = xform.AddTranslateOp()
@@ -322,10 +317,10 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         set_link_xform(xform, link)
         # PhysX 要求层级中每个 RigidBody 都重置 xformStack
         # （缺否则报 "missing xformstack reset"、按嵌套 rigid body 解析 → dof=0）
-        # **但根 link（torso）必须 reset_stack=False**（8-24 双臂重合根因实证）：
+        # **但根 link（torso）必须 reset_stack=False**：
         #   resetXformStack 语义 = 忽略父级累计 transform → 根 link 不继承 env 克隆
-        #   偏移 → multi-env 下所有 root 钉死世界原点（GUI 双臂重合）。非根 link 的
-        #   reset 只影响自身渲染堆栈，PhysX FK 走关节帧不受影响，保留防 dof=0。
+        #   偏移 → multi-env 下所有 root 钉死世界原点（GUI 里表现为所有臂重合）。
+        #   非根 link 的 reset 只影响自身渲染堆栈，PhysX FK 走关节帧不受影响，保留防 dof=0。
         if reset_stack:
             UsdGeom.XformCommonAPI(xform).SetResetXformStack(True)
         UsdPhysics.RigidBodyAPI.Apply(xform.GetPrim())
@@ -363,21 +358,21 @@ def build_usd(torso: Link, out_path: str, kp_map: dict, kd_map: dict) -> None:
         return jnt
 
     # --- 根 link（torso）：RigidBody + Mass ---
-    # 根 link 跳过 resetXformStack（8-24 双臂重合根因，见 add_link 注释）
+    # 根 link 跳过 resetXformStack（见 add_link 注释）
     add_link("/Root/torso_link", torso, reset_stack=False)
 
-    # --- fix_base：root_joint 结构（8-24 对照官方定稿）---
-    # 官方 UrdfConverter(fix_base=True) 产物结构（/tmp/urdf_probe/mini_fixbase.usd 实证）：
+    # --- fix_base：root_joint 结构（对齐官方 UrdfConverter(fix_base=True) 产物）---
+    # 官方结构：
     #   根 prim 下独立 FixedJoint prim `root_joint`（非任何 body 子级），
     #   body0 留空 = 锚定世界、body1 = 根 link；
     #   **ArticulationRootAPI + PhysxArticulationAPI 施加在 root_joint prim 上**。
     # Isaac Lab fix_root_link=True 时 find_global_fixed_joint_prim 在根子树内找
     # 「一端 target 的 fixed joint」→ 命中 root_joint → enable → is_fixed_base=True。
-    # 此前两版错误：
-    #   ① weld 放 torso_link 子级 + API 在 /Root → weld 是 articulation 树内关节，
-    #     replication 下所有 env 共享同一世界锚 → env_origins 失效（GUI 双臂重合）；
-    #   ② 干脆删 weld → find_global_fixed_joint_prim 找不到 → schemas.py 走「新建关节
-    #     + API 移到父级」分支，而 /Root 无 RigidBodyAPI → NotImplementedError（整机下坠）。
+    # 结构约束（勿偏离）：
+    #   ① fixed joint 不能放 torso_link 子级：那样它是 articulation 树内关节，replication
+    #     下所有 env 共享同一世界锚 → env_origins 失效；
+    #   ② 不能省略 root_joint：find_global_fixed_joint_prim 找不到会走 schemas.py 的
+    #     「新建关节 + API 移到父级」分支，而 /Root 无 RigidBodyAPI → NotImplementedError。
     root_joint_x = UsdGeom.Xform.Define(stage, "/Root/root_joint")
     root_joint = _apply_joint_schema(root_joint_x.GetPrim(), "FixedJoint")
     # body0 留空 = 锚定世界；body1 = 根 link（官方同构：body0=[] body1=base_link）

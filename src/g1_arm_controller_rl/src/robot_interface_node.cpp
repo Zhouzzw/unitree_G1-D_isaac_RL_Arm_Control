@@ -2,8 +2,7 @@
 // ============================================================
 // robot_interface_node.cpp — 执行接口节点（Isaac RL 部署链）
 //
-// 复制自 G1D_Arm_RL_ws/src/g1_arm_controller（老 MuJoCo 项目）适配：
-//   订阅话题改为分臂 _L（对齐本项目 deploy_contract.TOPIC_TRAJECTORY_LEFT）
+//   订阅话题为分臂 _L（对齐 deploy_contract.TOPIC_TRAJECTORY_LEFT）
 //
 // 职责:
 //   1. 接收 /planned_joint_trajectory_L → 安全校验 → 插值 → 下发
@@ -153,8 +152,7 @@ bool RobotInterfaceNode::initRealRobot()
   RCLCPP_INFO(this->get_logger(),
     "DDS link established. Enabling arm (weight 0→1)...");
 
-  // 启动手臂（weight 渐变 0→1，约 2s）
-  // 注意: enableArm() 内部阻塞 ~2s，如果介意可以在独立线程中执行
+  // 启动手臂（weight 渐变 0→1，约 2s；enableArm() 阻塞返回）
   sdk_bridge_->enableArm();
 
   return true;
@@ -183,13 +181,13 @@ bool RobotInterfaceNode::Calibrate_Hang_Positions()
   }
 
   // sanity 检查：shoulder_pitch 下垂应偏负（手臂自然垂下）。
-  // 落在预期范围外（如手臂被架在架子上）只打警告不阻止 —— 调试期灵活。
+  // 落在预期范围外（如手臂被架住）只打警告不阻止，软停仍使用该标定值。
   // 阈值保守：[-3.2, 0.5] rad 覆盖正常下垂，超出仅提示。
   if (safe_hang_positions_[0] < -3.2 || safe_hang_positions_[0] > 0.5)
   {
     RCLCPP_WARN(this->get_logger(),
       "Hang 标定: shoulder_pitch=%.3f rad 落在预期下垂范围 [-3.2, 0.5] 外，"
-      "可能手臂被架住/被手持；软停仍将用此值（调试期不阻止）",
+      "可能手臂被架住/被手持；软停仍将用此值",
       safe_hang_positions_[0]);
   }
 
@@ -507,8 +505,7 @@ void RobotInterfaceNode::readAndPublishJointState()
   auto js_msg = sensor_msgs::msg::JointState();
   js_msg.header.stamp = this->now();
 
-  // 只发布 7 个手臂关节（与轨迹关节名对齐）
-  // 完整 18 关节需等 DDS 状态包含夹爪后扩展
+  // 只发布 7 个手臂关节（与轨迹关节名对齐；夹爪等不在本链控制范围）
   js_msg.name = {
     "left_shoulder_pitch_joint",  "left_shoulder_roll_joint",  "left_shoulder_yaw_joint",
     "left_elbow_joint",           "left_wrist_roll_joint",     "left_wrist_pitch_joint",

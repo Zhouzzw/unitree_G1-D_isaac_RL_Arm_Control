@@ -303,7 +303,7 @@ private:
   /// 最大关节角速度 (rad/s)
   double velocity_limit_rad_s_;
 
-  /// 低速测试: 超速等比缩放而非拒绝（默认关闭，保持旧行为）
+  /// 低速测试: 超速等比缩放而非拒绝（默认关闭）
   bool velocity_scale_enable_;
 
   /// 软限位表：joint_name → (lower, upper)

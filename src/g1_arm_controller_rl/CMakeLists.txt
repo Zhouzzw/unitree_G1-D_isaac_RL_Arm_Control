@@ -135,7 +135,7 @@ if(G1_REAL_ROBOT AND UNITREE_DDS_INCLUDE_DIR)
 endif()
 
 # ============================================================
-# ── 可执行文件 1：执行接口节点（RL 部署链核心）──
+# ── 可执行文件：执行接口节点（RL 部署链核心）──
 # ============================================================
 add_executable(robot_interface_node
   src/robot_interface_node.cpp
@@ -173,7 +173,7 @@ install(TARGETS robot_interface_node
 )
 
 # ============================================================
-# ── 可执行文件 3：Arm_Move Action Server ──
+# ── 可执行文件：Arm_Move Action Server ──
 # ============================================================
 add_executable(arm_move_action_server
   src/arm_move_action_server.cpp
@@ -198,11 +198,10 @@ install(TARGETS arm_move_action_server
 )
 
 # ============================================================
-# ── RL 策略节点：python 版（本项目 Isaac 语义）──
+# ── RL 策略节点：python（随 scripts/ 安装，无 C++ 目标）──
 # ============================================================
-# rl_policy_node.py + deploy_contract.py + target_publisher.py 随 scripts/ 安装，
-# launch 用 python3 直接启动。老 C++ 版 rl_policy_node.cpp 为 MuJoCo 训练语义，
-# 本项目不复用（obs/动作语义不同），故不编译。
+# rl_policy_node.py + deploy_contract.py + target_publisher.py + smoke_action_arrival.py
+# 随 scripts/ 安装，launch 用系统 python3 启动。
 
 # ============================================================
 # ── 安装配置文件 ──

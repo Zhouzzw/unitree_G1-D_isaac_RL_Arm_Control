@@ -147,9 +147,10 @@ def _quat_mul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
 
 def _quat_log(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     """从 a 到 b 的最短旋转的轴角向量 (B,3)：angle * unit_axis。"""
-    # 共轭 = 虚部取负（w 不变）；曾误作全分量取负 = 取反（同旋转），致 q_rel=-(a⊗b) 复合而非相对
+    # 共轭 = 虚部取负（w 不变）；全分量取负得到的是「取反」四元数（同一旋转），会让
+    # q_rel 退化为 -(a⊗b) 的复合而非相对旋转
     conj_a = torch.stack([a[..., 0], -a[..., 1], -a[..., 2], -a[..., 3]], dim=-1)
-    q_rel = _quat_mul(conj_a, b)  # a→b 最短旋转 = conj(a)⊗b；原 _quat_mul(b, a⊗conj(a))=b 忽略 a 是错的
+    q_rel = _quat_mul(conj_a, b)  # a→b 最短旋转 = conj(a)⊗b
     q_rel = q_rel / (torch.norm(q_rel, dim=-1, keepdim=True) + 1e-12)
     w = torch.clamp(q_rel[..., 0], -1.0, 1.0)
     ang = 2.0 * torch.acos(w)                      # [0, 2pi]
@@ -165,7 +166,7 @@ def fk_jac(q: torch.Tensor, chain: list):
     q (B,7) -> (ee_pos (B,3), J_pos (B,3,7), J_ang (B,3,7))。
     帧语义 = 训练 ee_pos_torso（EE 相对 torso 原点）：torso quat=identity 故轴与世界对齐，
     但**不**从 worldbody pos (0,0,0.837) 起算——那是世界系偏移，与 torso 系目标
-    （肩心 c + r·dir）不可比，曾致 0% 收敛（差 0.837m）。
+    （肩心 c + r·dir）不可比（差 0.837m）。
     关节 i 的位置雅可比列 = axis_world_i × (p_ee − p_joint_i)；角速度列 = axis_world_i。
     """
     B = q.shape[0]

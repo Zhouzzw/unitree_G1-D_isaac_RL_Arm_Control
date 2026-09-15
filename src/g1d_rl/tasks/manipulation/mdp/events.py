@@ -46,7 +46,7 @@ def reset_arm_joints(
       "full_half" 探索辅助｜全随机里混「限位前半程」域（≤midpoint），制造中位域样本——
                 纯 full 分布 EE 在中间球带概率低，策略会依赖 EE 初始观测；混后半程
                 域样本教它不依赖。仅与 mode="full" 配套用。
-      "home"     旧语义｜零位 + 高斯 N(0, std)（Play/eval 复现用，可复现基线）。
+      "home"     零位 + 高斯 N(0, std)（Play/eval 复现基线）。
     速度恒清零。
     ⚠️ 限位本身 = 机械安全空间（限位内连杆不相碰 + sim filter_collisions），全限位采样
     不会产生「插穿身体」的不可达位形；余量主要是规避极限边缘的数值陷阱。
@@ -86,8 +86,8 @@ def reset_arm_joints(
 def _resolve_env_ids(env, env_ids, device) -> "torch.Tensor":
     """env_ids 防御性归一化为 int64 索引张量（slice→全量 / bool 掩码→nonzero 索引）。
 
-    ⚠️ 实测踩坑：interval/reset 路径传入的 env_ids 形态不保证是索引（曾出现
-    「值 [512,7]、索引结果 [1,7]」崩溃 = 布尔掩码语义）；统一转索引后再做缓冲行写。
+    env_ids 形态不保证是索引张量（slice / None / bool 掩码都可能）；统一转成 int64
+    索引后再做缓冲行写，避免布尔掩码被当作索引导致形状错位。
     """
     if isinstance(env_ids, slice):
         return torch.arange(env.num_envs, device=device)
@@ -113,9 +113,9 @@ def zero_joint_effort(env, env_ids, asset_cfg: SceneEntityCfg):
 def hold_joint_state(env, env_ids, asset_cfg: SceneEntityCfg, enable: bool = True):
     """保真初始复位：仅清速度、保持关节当前位形（不采样新位置）。
 
-    ⚠️ 替换 `reset_arm_joints` 用（mode="reset" 的 term 会互相覆盖 joint_pos）：
-    同一事件里两个写位形函数并存 → 后写者胜出 → 「全随机 + 保真」组合会退化成全随机。
-    用保真复位时把 reset_arm_joints 的随机化关掉（std=0/mode="home"）或二选一。
+    ⚠️ 与 `reset_arm_joints` 互斥：同一 reset 事件里两个写位形函数并存时「后写者胜出」，
+    「全随机 + 保真」组合会退化成全随机。用保真复位时须把 reset_arm_joints 的随机化
+    关掉（std=0/mode="home"），二者取其一。
 
     对应真机「执行中切目标」（保持当前位形继续追），与课程跳变配合可让策略学到
     episode 中途位形变化下的连续控制，等价于把「任意初始位形」扩展进训练分布。
@@ -174,7 +174,7 @@ class PushJointTorque(ManagerTermBase):
             return
         # -- 随机选 1~push_max_joints 个关节 + 随机方向，τ = scale × effort_limit --
         #   ⚠️ joint_effort_limits 是每环境张量 (num_envs, num_joints)，须按触发行索引
-        #   （曾误当全局 (7,) 用 unsqueeze → τ 多一维 512 致广播崩溃）
+        #   （不可当全局 (7,) 使用，否则 τ 会多一维导致广播失败）
         n = env_ids.shape[0]
         num_joints = robot.num_joints
         effort_limit = robot.data.joint_effort_limits.to(robot.device)[env_ids]  # (n, 7)

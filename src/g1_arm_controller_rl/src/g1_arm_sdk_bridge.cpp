@@ -2,10 +2,8 @@
 // ============================================================
 // g1_arm_sdk_bridge.cpp — G1ArmSdkBridge 实现（独立编译单元）
 //
-// 从 robot_interface_node.cpp 提取，供:
-//   - robot_interface_node (生产)
-//   - dds_link_test (调试)
-// 两者共用同一份编译代码。
+// 独立编译单元：robot_interface_node 的 DDS 通道实现
+// （Unitree Channel API 封装 + 35 关节 LowCmd 拼帧 + CRC32）。
 // ============================================================
 
 #include "g1_arm_controller_rl/robot_interface_node.hpp"
@@ -361,7 +359,7 @@ void G1ArmSdkBridge::sendJointCommandRaw(
     }
     else if (j == 2)
     {
-      // 臂中段关节（shoulder_yaw）：用 KP_LOW，避免 else 落回默认 60 偏软
+      // 臂中段关节（shoulder_yaw）：KP_LOW 档（不设则落回默认 60，对训练口径偏软）
       cmd.motor_cmd()[idx].kp(KP_LOW);
       cmd.motor_cmd()[idx].kd(KD_LOW);
     }
@@ -372,8 +370,7 @@ void G1ArmSdkBridge::sendJointCommandRaw(
     }
     else if (j >= 4)
     {
-      // 腕关节（roll/pitch/yaw）：末端较轻，用 KP_WRIST
-      // 原实现漏掉此分支，腕用默认 60/1.5（比训练 40/1.5 硬），改为分级
+      // 腕关节（roll/pitch/yaw）：末端较轻，用 KP_WRIST 档（对齐训练 40/1.5）
       cmd.motor_cmd()[idx].kp(KP_WRIST);
       cmd.motor_cmd()[idx].kd(KD_WRIST);
     }

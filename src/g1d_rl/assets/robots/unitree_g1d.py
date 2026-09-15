@@ -5,9 +5,8 @@ G1D 机械臂（G1 人形左臂，单臂，fix_base）资产配置。
 数值来源：参考项目 ~/G1D_Arm_RL_ws/src/envs/assets/g1_left_arm.xml（2026-08-06 分级 PD）。
 7 关节 + 末端软性灵巧手。ADR 0002 决定「复用参考项目 mesh（STL）转 USD」。
 
-✅ 2026-08-21 编译验证修正：IsaacLab 0.54 已移除旧版 `ArticulationCfg.MetaInfoCfg`，
-  限位/armature 改由 USD joint prim 承载（convert_arm_to_usd.py 已写 Limit/Drive），
-  PD/effort/velocity 经 ImplicitActuatorCfg 显式 dict（0.54 只收 float/dict，不收 list）。
+数值承载（IsaacLab 0.54）：限位/armature 由 USD joint prim 承载（convert_arm_to_usd.py 写
+Limit/Drive），PD/effort 经 ImplicitActuatorCfg 显式 dict（0.54 只收 float/dict，不收 list）。
 
 关节名/参数（对齐部署 left_arm_active 顺序）：
     joint                    limit (rad)              kp  kd(kv)  effort(N·m)

@@ -4,19 +4,18 @@
 
 每个 episode 开始时，在相对底座的区间内随机采样目标位姿：
     位置      pos  = ranges.mode 分支：                          (3,)
-                "box"    uniform(target_x/y/z)                    （旧盒语义，留档可回滚）
                 "sphere" center + r·[cos(el)cos(az), cos(el)sin(az), sin(el)]
                          以肩为心球形厚壳 ∩ 角度扇带（可达空间重塑，ADR 0003）
+                "box"    uniform(target_x/y/z)                    （轴向均匀，回滚档）
     姿态      quat = Rx(roll)·Rz(theta)，四元数 w>0 归一化     (4,)
 目标内部表示统一为 [pos(3), quat(4)]（7 维命令，obs/reward 按此切分）。
 
 语义：目标 reset 时全域采样；episode 内是否固定由课程决定（ADR 0004）——
 curriculum_enable=True 时按 follow_curriculum 表以全局步数推进阶段：
 静态到位 → 相邻跳变跟随（幅度/频率渐进）→ 全范围转移；push 强度随阶段门控
-（events.PushJointTorque 实时读 current_stage）。False 时 = 原静态任务（回放/评估）。
+（events.PushJointTorque 实时读 current_stage）。False 时 = 静态任务（回放/评估）。
 
-✅ 状态（8-25）：CommandTerm 接口已随完整训练实战验证；debug_vis 目标红球已接
-  （VisualizationMarkers 每帧同步到采样目标 world 位姿，修复 GUI 里目标钉死问题）。
+debug_vis：VisualizationMarkers 每帧把目标球摆到采样目标的 world 位姿。
 """
 from __future__ import annotations
 
@@ -37,7 +36,7 @@ def quat_from_rx_rz(roll: torch.Tensor, theta: torch.Tensor) -> torch.Tensor:
     四元数乘法 q = qz(θ) ⊗ qx(φ)（Hamilton 右乘）：
         w = cos(θ/2)cos(φ/2)
         x = cos(θ/2)sin(φ/2)
-        y = +sin(θ/2)sin(φ/2)   # 符号已按参考项目核正（曾写负 → 水平角偏 8°）
+        y = +sin(θ/2)sin(φ/2)   # y 分量符号为正（负号会使水平角偏 8°）
         z = sin(θ/2)cos(φ/2)
     theta: 指向角（绕宏观 Z）；roll: 开合角（绕宏观 X，夹爪开合方向）。
     返回四元数已翻转使 w>0（消除 q/-q 双覆盖）。输入 shape (...,)。
@@ -112,7 +111,7 @@ def default_follow_curriculum() -> list[FollowStage]:
     """默认课程表：50k iter × 24 步/env = 1.2M 预算铺排，阶段比例对齐参考项目 60M 表。
 
     映射到迭代（÷24）：8333 / 20833 / 33333 / 41666。
-    设计原则（参考项目血泪教训）：小幅跟随先保住静态精调能力，push 只在跟得上后加；
+    设计原则：小幅跟随先保住静态精调能力，push 只在跟得上后加；
     全范围重采样放最后（会把已学的精确到位冲刷掉，故前期一律相邻小扰动）。
     """
     return [
