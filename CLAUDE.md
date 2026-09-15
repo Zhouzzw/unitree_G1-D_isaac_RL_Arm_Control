@@ -152,6 +152,11 @@ bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs
 
 - **进度同步（强制）**：每完成一个阶段 / 一次训练 / 一个关键 bug 修复 / 一次决策变更后，**必须**更新 `PROGRESS.md`；决策变化同步 `docs/CONTEXT.md`。
 - **当前阶段状态**：见本文件头部「当前状态」段（单一来源，避免双份维护漂移）。
+- **契约同步**：契约三脚本（`deploy_contract.py` / `rl_policy_node.py` / `target_publisher.py`）在
+  `src/g1d_rl/deploy/` 与 `src/g1_arm_controller_rl/scripts/` 各存一份**逐字节相同**的拷贝，改一侧须 `cp` 另一侧；
+  `scripts/deploy_to_nx.sh` 的 Step 0 会 `cmp` 校验，不一致即中止部署。
+- **文档分层**：`docs/pitfalls_*`、`docs/archive/`、ADR、`PROGRESS.md` 保留历史叙述（坑库 / 决策档案）；
+  代码注释与当前口径文档（README / 本文件 / 包 README）**只陈述当前有效事实**，不写「曾经 / 已废弃 / 勿按老代码」。
 - **参考仓库不入库**：`external/` 可重克隆，改 frameworks 应回上游。
 - **许可约定**：本项目 Apache-2.0（根 `LICENSE`）。新增**第一方**源文件须在文件首加 `SPDX-License-Identifier: Apache-2.0`（shebang 脚本标在其后）；**上游衍生文件保留其原许可头，勿改标**（如 `scripts/cloud_patch/*.py` 源自 IsaacLab，为 BSD-3-Clause）。
 - **代码风格**：python 遵循 [pyproject.toml](src/g1d_rl/pyproject.toml) 的 isort/black + flake8 约定（对齐 unitree_rl_lab）。
