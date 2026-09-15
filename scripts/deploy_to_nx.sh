@@ -42,6 +42,24 @@ echo_warn()      { echo -e "${YELLOW}[WARN] $1${NC}"; }
 echo_error()     { echo -e "${RED}[ERROR] $1${NC}"; }
 
 # ============================================================
+# 0. 契约脚本一致性校验（训练侧/部署侧各一份，须逐字节相同）
+# ============================================================
+echo_progress "Step 0/4: 校验契约脚本一致性..."
+
+for f in deploy_contract.py rl_policy_node.py target_publisher.py; do
+    train_side="${LOCAL_WS}/src/g1d_rl/deploy/${f}"
+    deploy_side="${LOCAL_WS}/src/g1_arm_controller_rl/scripts/${f}"
+    if ! cmp -s "${train_side}" "${deploy_side}"; then
+        echo_error "契约脚本不一致: ${f}"
+        echo "  训练侧: ${train_side}"
+        echo "  部署侧: ${deploy_side}"
+        echo "  修复: cp <训练侧> <部署侧>（定义源在 src/g1d_rl/deploy/）"
+        exit 1
+    fi
+done
+echo "   契约三脚本一致 ✅"
+
+# ============================================================
 # 1. 本地编译（sim 模式，确认 C++ 无编译错误）
 # ============================================================
 echo_progress "Step 1/4: 本地编译 g1_arm_controller_rl（sim 模式）..."

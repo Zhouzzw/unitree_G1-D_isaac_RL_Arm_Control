@@ -103,8 +103,7 @@
 | 订阅 | `/joint_states` | `sensor_msgs/JointState` | 当前关节角 + 速度（`robot_interface_node` 发布，~50Hz） |
 | 发布 | `/planned_joint_trajectory_L` | `trajectory_msgs/JointTrajectory` | 策略输出的 2 点流式关节轨迹（当前位→目标位，50Hz） |
 
-> 话题名带 `_L` 分臂后缀（对齐部署链路分臂拓扑）；`deploy_contract.py` 里同时保留通用名
-> `TOPIC_TRAJECTORY`（`/planned_joint_trajectory`）供参考。
+> 话题名带 `_L` 分臂后缀（对齐部署链路分臂拓扑），常量 = `deploy_contract.TOPIC_TRAJECTORY_LEFT`。
 
 ### 4.2 Action：`/arm_move`
 

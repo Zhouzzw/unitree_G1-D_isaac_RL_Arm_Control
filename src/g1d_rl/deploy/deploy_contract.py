@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """部署契约（deploy contract）— 训练/部署两侧必须逐位一致的固定常量与组拼逻辑。
 
-单一定义源：ROS2 节点 / ONNX 导出 / 复刻验证测试全部 import 本文件，
-禁止在别处复制这些数值（老项目曾因双份维护漂移出 sim2real 不一致，08-19 坑）。
-纯 python + numpy，不依赖 torch/isaaclab，机器人侧可直接拷走本文件使用。
+单一定义源：ROS2 节点 / ONNX 导出 / 复刻验证测试全部 import 本文件。
+纯 python + numpy，不依赖 torch/isaaclab，机器人侧可直接拷走本文件使用；
+训练侧 src/g1d_rl/deploy/ 与部署侧 src/g1_arm_controller_rl/scripts/ 各存一份，
+逐字节一致性由 scripts/deploy_to_nx.sh 的 cmp 门禁保证。
 
-数值来源（2026-08-25 快照）：
+数值来源（2026-08-25 快照；本文件刻意自包含，不 import 训练侧模块）：
     - 关节名/限位      assets/robots/unitree_g1d.py G1D_JOINT_ORDER/G1D_JOINT_POS_LIMITS
-                       （权威源=参考 g1_left_arm.xml，已写入 USD joint prim）
+                       （权威源=参考 g1_left_arm.xml，已写入 USD joint prim；
+                        限位一致性由 test_obs_replication.py 对 USD 实测值兜底）
     - dq_max/scale     tasks/manipulation/mdp/actions.py JointDeltaPositionActionCfg.scale
     - pos_obs_scale    tasks/manipulation/mdp/observations.py ee_pos_torso/goal_pos
     - 到位容差         default_env_cfg.py _REACH_POS_TOL/_REACH_ORIENT_TOL
@@ -66,11 +68,9 @@ TARGET_ROLL = (-1.5708, 1.5708)    # 开合角 绕宏观 X
 # === ROS2 话题契约（与真机侧 g1_arm_controller 包既有链路对齐，勿改）===
 TOPIC_JOINT_STATES = "/joint_states"
 TOPIC_TARGET_POSE = "/target_pose"          # PoseStamped, frame_id 必须为 torso_link
-# 现役 g1_arm_controller(g1_d 分支) 分臂话题：_L=左臂 7 关节（2026-08-25 NX 侦察确认；
-# 单臂部署只用 _L，双臂隔离暂不接）。接口硬约束：执行中拒收 + 点间速度 ≤0.5 rad/s。
+# 分臂话题：_L=左臂 7 关节（单臂部署只用 _L）。
+# 接口硬约束：执行中拒收 + 点间速度 ≤0.5 rad/s。
 TOPIC_TRAJECTORY_LEFT = "/planned_joint_trajectory_L"
-# 老合并话题（g1_arm_controller_rl 旧栈），现役 NX 无消费者，降级保留防误用
-TOPIC_TRAJECTORY = "/planned_joint_trajectory"
 
 
 # === 四元数工具（numpy 版，语义=训练侧 mdp/observations.py）===

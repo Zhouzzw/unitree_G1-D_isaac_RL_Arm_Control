@@ -49,7 +49,7 @@ from deploy_contract import (
     TARGET_SHELL_R,
     TOPIC_JOINT_STATES,
     TOPIC_TARGET_POSE,
-    TOPIC_TRAJECTORY,
+    TOPIC_TRAJECTORY_LEFT,
 )
 
 # 网络结构（agents/rsl_rl_ppo_cfg.py BasePPORunnerCfg.actor；load_state_dict strict 校验，
@@ -169,7 +169,7 @@ def export(checkpoint: str, out_path: str) -> None:
         },
         "topics": {"joint_states": TOPIC_JOINT_STATES,
                    "target_pose": TOPIC_TARGET_POSE,
-                   "trajectory": TOPIC_TRAJECTORY},
+                   "trajectory": TOPIC_TRAJECTORY_LEFT},
     }
     cfg_path = out_path.replace(".onnx", "_deploy_cfg.json")
     with open(cfg_path, "w", encoding="utf-8") as f:

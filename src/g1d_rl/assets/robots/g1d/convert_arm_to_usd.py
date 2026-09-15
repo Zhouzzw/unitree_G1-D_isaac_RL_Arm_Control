@@ -430,7 +430,8 @@ _JOINT_ORDER = [
     "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
     "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint", "left_wrist_yaw_joint",
 ]
-# 参考 XML position actuators：kp/kd 分级（与 unitree_g1d.py 一致）
+# 参考 XML position actuators：kp/kd 分级，与 unitree_g1d.py G1D_JOINT_STIFFNESS/DAMPING 同表
+# （本脚本免 Kit 运行，不 import 依赖 isaaclab 的 unitree_g1d.py，故就地定义）
 _KP = {n: k for n, k in zip(_JOINT_ORDER, [200, 200, 80, 120, 40, 40, 40])}
 _KD = {n: k for n, k in zip(_JOINT_ORDER, [5, 5, 3, 3, 1.5, 1.5, 1.5])}
 

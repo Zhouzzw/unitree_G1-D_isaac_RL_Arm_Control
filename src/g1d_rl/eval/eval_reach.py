@@ -32,10 +32,12 @@ from importlib import metadata
 
 from isaaclab.app import AppLauncher
 
-# 到位容差（与 default_env_cfg / 参考 config.py 对齐）
-_POS_TOL = 0.03
-_ORIENT_TOL = 0.0873  # ~5°
-_OBS_SCALE = 0.5
+from g1d_rl.deploy import deploy_contract as dc
+
+# 到位容差 / obs 归一化常数：单一来源 = deploy_contract（训练 / 部署 / 评估同口径）
+_POS_TOL = dc.POS_TOL_M
+_ORIENT_TOL = dc.ORIENT_TOL_RAD
+_OBS_SCALE = dc.POS_OBS_SCALE
 
 # obs 段位（观测组件定义顺序即段位）
 _SL = {"ee_pos": slice(14, 17), "ee_quat": slice(17, 21),

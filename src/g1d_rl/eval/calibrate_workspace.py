@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -30,18 +31,22 @@ import torch
 
 # 脚本位于 <repo>/src/g1d_rl/eval/ 下，上溯 4 层到工作区根
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+sys.path.insert(0, os.path.join(_REPO, "src"))  # 免安装也可直接运行（g1d_rl 包根）
+from g1d_rl.deploy import deploy_contract as dc  # noqa: E402
+
 _XML = os.path.join(_REPO, "src", "g1d_rl", "assets", "robots", "g1d", "g1_left_arm.xml")
 _OUT_DEFAULT = os.path.join(_REPO, "docs", "workspace_calibration.md")
 
-# 与 default_env_cfg.py 的 _GOAL_* 同源（改默认值时两处同步）；r 已按本校准定稿 2026-08-26
-_CENTER = (0.0039563, 0.10022, 0.24778)   # shoulder_pitch 关节 torso 系位置（= _GOAL_CENTER）
-TARGET_SHELL_CENTER = _CENTER             # 与 deploy_contract 同名同值，便于交叉核对
-_INIT_R = (0.11, 0.37)        # 定稿值（r_max P5 / r_min P95，本报告 §5）
-_INIT_ELEV = (-1.0472, 1.0472)   # ≈ (-60°, +60°)
-_INIT_AZ = (-0.52, 1.75)     # ≈ (-30°, +100°)
+# 球域参数：单一来源 = deploy_contract（= default_env_cfg._GOAL_*，训练采样/部署过滤同值）
+_CENTER = dc.TARGET_SHELL_CENTER          # shoulder_pitch 关节 torso 系位置
+TARGET_SHELL_CENTER = _CENTER             # 本文件内沿用同名字段，便于与报告措辞交叉核对
+_INIT_R = dc.TARGET_SHELL_R               # 定稿值（r_max P5 / r_min P95，本报告 §5）
+_INIT_ELEV = dc.TARGET_SHELL_ELEV         # ≈ (-60°, +60°)
+_INIT_AZ = dc.TARGET_SHELL_AZ             # ≈ (-30°, +100°)
 
-_TOL_POS = 0.002      # 位置收敛判据 (m)，远小于 3cm 到位容差
-_TOL_ORI = 0.0873     # 姿态收敛判据 = 训练到位容差 5°
+_TOL_POS = 0.002      # 位置收敛判据 (m)，远小于 3cm 到位容差（本脚本专用，非契约值）
+_TOL_ORI = dc.ORIENT_TOL_RAD              # 姿态收敛判据 = 训练到位容差 5°
 _MAX_ITERS = 250
 _LAMBDA = 0.05        # DLS 阻尼系数
 _STEP_CLIP = 0.3      # 单步 |dq|inf 上限 (rad)
@@ -185,7 +190,11 @@ def fk_jac(q: torch.Tensor, chain: list):
 
 
 def quat_from_rx_rz(roll: torch.Tensor, theta: torch.Tensor) -> torch.Tensor:
-    """目标姿态四元数 = Rx(roll)·Rz(theta)（与 commands.py 同式，wxyz 序）。"""
+    """目标姿态四元数 = Rx(roll)·Rz(theta)（wxyz 序，语义同 commands.py / deploy_contract）。
+
+    tensor 版实现：本脚本计算栈是 torch（deploy_contract 的同名函数是 numpy 版，
+    供机器人侧使用，二者公式一致）。
+    """
     ht, hr = theta * 0.5, roll * 0.5
     q = torch.stack([
         torch.cos(ht) * torch.cos(hr),

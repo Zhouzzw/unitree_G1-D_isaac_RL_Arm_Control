@@ -4,7 +4,6 @@
 移植自 external/unitree_rl_lab/scripts/rsl_rl/train.py，仅差异：
 - `--task` 不受 Unitree-* choices 限制（choices=None，接受 G1DArm-Reach 等任意已注册任务）。
 - 任务注册 import g1d_rl.tasks。
-- 部署导出用本域的 g1d_rl.utils.export_deploy_cfg（训练/部署归一化契约落盘，第二里程碑用）。
 - 复用 external 的 cli_args（rsl_rl --clip/--ob_... 覆盖）与 AppLauncher 参数。
 
 用法：
@@ -103,7 +102,6 @@ from isaaclab_tasks.utils.hydra import hydra_task_config  # noqa: E402
 
 # 任务注册触发（含 gym.register）：在 App 启动后 import（对齐 external，避免启动前触 USD）
 import g1d_rl.tasks  # noqa: F401,F403,E402
-from g1d_rl.utils.export_deploy_cfg import export_deploy_cfg  # noqa: E402
 
 
 # --------------------------------------------------------------------------
@@ -176,7 +174,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg, agent_cfg: RslRlOnPolicyRunnerCfg):
 
     dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
     dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), agent_cfg)
-    export_deploy_cfg(env.unwrapped, log_dir)  # 训练/部署归一化契约落盘
     shutil.copy(
         inspect.getfile(env_cfg.__class__),
         os.path.join(log_dir, "params", os.path.basename(inspect.getfile(env_cfg.__class__))),

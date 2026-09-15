@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""
-工具函数占位：导出部署配置、解析等。
+"""g1d_rl 工具域。
 
-参照 unitree_rl_lab 的 utils/：
-- export_deploy_cfg.py  导出部署用配置
-- parser_cfg.py         命令行/配置解析
+训练/部署工具位于各自域内：`deploy/`（ONNX 导出与部署契约）、`eval/`（评估与校准）。
 """
