@@ -7,6 +7,7 @@
 - [ ] **NX 高抬保持震颤验证** —— 高抬目标保持 >5min，确认「少量偶发、不渐强」定性；仍震则走策略侧「到位冻结」方向
 
 ## P2 功能完善 / 正确性
+- [ ] **NX 真机复验 09-18 球域预检 + demo_goals 到位率** —— `bash scripts/deploy_to_nx.sh` 重编译部署后复验两条：① 域外目标应立即回 `code=1`（旧行为白等满 10s 才报 `code=3`）；② `demo_goals.sh` 跑表内 7 点看实际到位率（`--check` 标「注意」的 02/04/05/06 为低可达风险点）
 - [~] **slamware 域冲突观察项** —— NX 常驻 Slamware 视觉栈(root+FastRTPS+domain 0)的异构 SPDP 与 CycloneDDS 同域互操作；launch 实测未崩但裸测 domain 0 崩过（gdb 实锤 libddsc 解析崩）。常开场景偶发段错误**先查 Slamware** 是否换 domain/RMW；再现则隔离域或协调
 
 ## P3 技术债 / 工程化
