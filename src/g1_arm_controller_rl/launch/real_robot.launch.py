@@ -160,6 +160,8 @@ def generate_launch_description():
     # ── 3. arm_move_action_server（Action 编排层）──
     # 到位判定 = 策略启动后，TF 取末端位姿对照本 goal 目标，连续 settle_ticks 拍
     # 落在 pos_tol/orient_tol 内才 succeed（判据与坐标系从 deploy_contract 注入）
+    # 球域预检 = 收到 goal 先判目标是否在训练球域内，域外不转发 /target_pose 直接
+    # PLANNING_TIMEOUT（球域几何同样从 deploy_contract 注入，与 rl_policy_node 同源）
     action_server = Node(
         package='g1_arm_controller_rl',
         executable='arm_move_action_server',
@@ -173,6 +175,11 @@ def generate_launch_description():
             'orient_tol_rad': dc.ORIENT_TOL_RAD,
             'torso_frame': dc.TORSO_FRAME,
             'ee_frame': dc.EE_FRAME,
+            'ws_pad_m': ws_pad,
+            'shell_center': list(dc.TARGET_SHELL_CENTER),
+            'shell_r': list(dc.TARGET_SHELL_R),
+            'shell_elev': list(dc.TARGET_SHELL_ELEV),
+            'shell_az': list(dc.TARGET_SHELL_AZ),
         }],
     )
 

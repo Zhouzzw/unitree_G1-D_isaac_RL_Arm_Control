@@ -7,7 +7,8 @@
 //   上层系统无需改动即可从 OMPL 时代平滑迁移到 RL 端到端。
 //
 // Action 流程:
-//   Goal(目标位姿) → 转发 /target_pose
+//   Goal(目标位姿) → 球域预检（域外目标不转发，立即 PLANNING_TIMEOUT）
+//                  → 转发 /target_pose
 //                  → RL 策略执行（rl_policy_node 输出 Δq 给 robot_interface_node）
 //                  → 真实到位检测（TF torso<-ee 对照目标）→ succeed
 //                  → 策略未启动 / 执行超时 / 取消 → abort / canceled
@@ -30,9 +31,11 @@
 #include "tf2_msgs/msg/tf_message.hpp"
 #include "g1_arm_controller_rl/action/arm_move.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <memory>
+#include <vector>
 
 namespace g1_arm_controller
 {
@@ -67,6 +70,13 @@ public:
     this->declare_parameter<double>("orient_tol_rad", 0.0873);
     this->declare_parameter<std::string>("torso_frame", "torso_link");
     this->declare_parameter<std::string>("ee_frame", "left_wrist_yaw_link");
+    // 目标球域（域外目标拒绝执行）：同上一行规则，默认值 = deploy_contract 真值兜底。
+    this->declare_parameter<double>("ws_pad_m", 0.05);
+    this->declare_parameter<std::vector<double>>("shell_center",
+      {0.0039563, 0.10022, 0.24778});
+    this->declare_parameter<std::vector<double>>("shell_r",    {0.11, 0.37});
+    this->declare_parameter<std::vector<double>>("shell_elev", {-1.0472, 1.0472});
+    this->declare_parameter<std::vector<double>>("shell_az",   {-0.52, 1.75});
 
     planning_Timeout_ = this->get_parameter("planning_timeout").as_double();
     exec_Timeout_     = this->get_parameter("exec_timeout_s").as_double();
@@ -75,6 +85,11 @@ public:
     orient_Tol_Rad_   = this->get_parameter("orient_tol_rad").as_double();
     torso_Frame_      = this->get_parameter("torso_frame").as_string();
     ee_Frame_         = this->get_parameter("ee_frame").as_string();
+    ws_Pad_M_         = this->get_parameter("ws_pad_m").as_double();
+    shell_Center_     = this->get_parameter("shell_center").as_double_array();
+    shell_R_          = this->get_parameter("shell_r").as_double_array();
+    shell_Elev_       = this->get_parameter("shell_elev").as_double_array();
+    shell_Az_         = this->get_parameter("shell_az").as_double_array();
 
     // ── 通信接口 ──
     target_Pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
@@ -115,10 +130,10 @@ public:
 
     RCLCPP_INFO(this->get_logger(),
       "ArmMoveActionServer ready. planning_timeout: %.1fs, exec_timeout: %.1fs, "
-      "判据: pos<%.3fm && orient<%.1f° && 连续 %d 拍 (%s<-%s)",
+      "判据: pos<%.3fm && orient<%.1f° && 连续 %d 拍 (%s<-%s)；球域预检 pad %.2fm",
       planning_Timeout_, exec_Timeout_,
       pos_Tol_M_, orient_Tol_Rad_ * RAD_TO_DEG, settle_Ticks_,
-      torso_Frame_.c_str(), ee_Frame_.c_str());
+      torso_Frame_.c_str(), ee_Frame_.c_str(), ws_Pad_M_);
   }
 
 private:
@@ -176,6 +191,28 @@ private:
 
     const auto& goal = goal_Handle->get_goal();
 
+    const std::string& goal_Frame = goal->target_pose.header.frame_id;
+    if (!goal_Frame.empty() && goal_Frame != torso_Frame_) {
+      RCLCPP_WARN(this->get_logger(),
+        "goal frame_id=%s 非 %s，按 %s 系强行解释（与 rl_policy_node 同语义）",
+        goal_Frame.c_str(), torso_Frame_.c_str(), torso_Frame_.c_str());
+    }
+
+    // ── 球域预检（fail fast）──
+    // 理由：rl_policy_node 侧对 /target_pose 有同一只球的过滤，被它拒掉时它会保持旧
+    // 目标继续 50Hz 外流轨迹 → 本节点「首帧轨迹 = 策略已启动」判据必真 → 目标压根没
+    // 进执行，却要白等满 exec_timeout 才报 EXEC_TIMEOUT(3)（语义也错）。故这里先判：
+    // 域外目标不转发，直接 PLANNING_TIMEOUT(1)（语义 = 未进入执行）。
+    const auto& goal_Pos = goal->target_pose.pose.position;
+    if (!Target_In_Shell(goal_Pos)) {
+      RCLCPP_ERROR(this->get_logger(),
+        "目标 (%.3f, %.3f, %.3f) 超出训练球域，拒绝执行（不转发 /target_pose）"
+        "→ PLANNING_TIMEOUT(1)",
+        goal_Pos.x, goal_Pos.y, goal_Pos.z);
+      Finish_Goal(1);
+      return;
+    }
+
     target_Pub_->publish(goal->target_pose);
 
     planning_Deadline_ = this->now() +
@@ -230,10 +267,11 @@ private:
       return;
     }
 
-    // 2. 策略未启动（rl_policy_node 未运行 / 目标超出训练球域被其丢弃）
+    // 2. 策略未启动（rl_policy_node 未运行，或本 goal 的 /target_pose 无人消费）
+    //    目标域外的情况已在 Execute_Goal 预检时挡掉，不会走到这里。
     if (!planning_Ok_ && now > planning_Deadline_) {
       RCLCPP_ERROR(this->get_logger(),
-        "策略未在 %.1fs 内启动（rl_policy_node 未运行，或目标超出训练球域被丢弃）",
+        "策略未在 %.1fs 内启动（rl_policy_node 未运行，或该目标的 /target_pose 未被消费）",
         planning_Timeout_ + 2.0);
       Finish_Goal(1);
       return;
@@ -280,6 +318,41 @@ private:
         pos_Err_M, pos_Tol_M_, orient_Err_Rad * RAD_TO_DEG,
         orient_Tol_Rad_ * RAD_TO_DEG);
     }
+  }
+
+  // ==========================================================
+  // 目标球域预检
+  // ==========================================================
+
+  /** @brief 目标位置是否在训练球域内（含 ws_pad_m 外扩）。
+   *
+   *  判据与 scripts/deploy_contract.py::in_target_shell 同式：距肩心半径 + 仰角 +
+   *  方位角三约束，pad 语义 = 半径直接加减、角度余量按 pad/r 换算（不把米当弧度用）。
+   *
+   *  C++ 侧无法 import 该 python 文件，故几何参数（球心 / r / el / az / pad）由 launch
+   *  从 deploy_contract 注入——判据**数值**单一来源，仅公式在此镜像一份；改
+   *  in_target_shell 时须同步本函数。
+   *
+   *  @return 参数数组异常（未注入且被覆盖成坏值）时返回 true：宁可退回旧流程等超时，
+   *          也不因参数问题误拒合法目标。
+   */
+  bool Target_In_Shell(const geometry_msgs::msg::Point& p) const
+  {
+    if (shell_Center_.size() != 3 || shell_R_.size() != 2 ||
+        shell_Elev_.size() != 2 || shell_Az_.size() != 2)
+      return true;
+
+    const double dx = p.x - shell_Center_[0];
+    const double dy = p.y - shell_Center_[1];
+    const double dz = p.z - shell_Center_[2];
+    const double rr = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const double el = std::atan2(dz, std::hypot(dx, dy));
+    const double az = std::atan2(dy, dx);
+    const double pad_Ang = ws_Pad_M_ / std::max(rr, 1e-6);
+
+    return (shell_R_[0] - ws_Pad_M_ <= rr && rr <= shell_R_[1] + ws_Pad_M_)
+        && (shell_Elev_[0] - pad_Ang <= el && el <= shell_Elev_[1] + pad_Ang)
+        && (shell_Az_[0] - pad_Ang <= az && az <= shell_Az_[1] + pad_Ang);
   }
 
   // ==========================================================
@@ -385,6 +458,13 @@ private:
   double pos_Tol_M_;
   double orient_Tol_Rad_;
   int    settle_Ticks_;
+
+  // 球域预检（geometry 由 launch 从 deploy_contract 注入）
+  double              ws_Pad_M_;
+  std::vector<double> shell_Center_;
+  std::vector<double> shell_R_;
+  std::vector<double> shell_Elev_;
+  std::vector<double> shell_Az_;
 
   std::shared_ptr<GoalHandle> active_Goal_;
   bool         planning_Ok_{false};

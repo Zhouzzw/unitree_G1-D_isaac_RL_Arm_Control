@@ -169,7 +169,7 @@ G1D_Arm_isaac_RL_ws/
 | 方向 | 话题 / Action | 类型 | 说明 |
 |------|---------------|------|------|
 | 订阅 | `/target_pose` | `geometry_msgs/PoseStamped` | **主接口**：目标位姿，frame_id = `torso_link`，X 前 / Y 左(左臂) / Z 上 |
-| Action | `/arm_move` | `g1_arm_controller_rl/ArmMove` | 兼容接口：goal → 转发 `/target_pose`；到位=TF 真实位姿连续 3 拍命中；`result_code` 0=到位 / 1=规划超时 / 2=取消 / 3=执行超时 |
+| Action | `/arm_move` | `g1_arm_controller_rl/ArmMove` | 兼容接口：goal → 球域预检 → 转发 `/target_pose`；到位=TF 真实位姿连续 3 拍命中；`result_code` 0=到位 / 1=未进入执行(策略未启动或目标超球域) / 2=取消 / 3=执行超时 |
 | 发布 | `/planned_joint_trajectory_L` | `trajectory_msgs/JointTrajectory` | 策略输出 2 点流式关节轨迹（当前位→目标位，50Hz） |
 | 发布 | `/joint_states` | `sensor_msgs/JointState` | 当前关节状态（7 关节，~50Hz） |
 | 服务 | `/soft_stop` | `std_srvs/SetBool` | 程序化软停（缓降 hang + 失能，~4s，**不坠落**） |
@@ -179,10 +179,11 @@ G1D_Arm_isaac_RL_ws/
 | 项 | 说明 |
 |---|---|
 | goal | `target_pose`（`PoseStamped`，`frame_id=torso_link`），描述 `left_wrist_yaw_link` 本体原点位姿（单位四元数朝前） |
+| 球域预检 | goal 先按训练球域（含 `ws_pad_m` 外扩）自检，**域外不转发 `/target_pose`，立即返回 `1`**（进入执行前即失败，不必等超时） |
 | 到位判定 | TF 自算 `torso_link←left_wrist_yaw_link` 末端 vs 目标：**位置<3cm 且姿态<5° 连续 3 拍**（20Hz 轮询 ≈150ms）才返回成功 |
-| 容差来源 | launch 从 `deploy_contract.py` 注入 `pos_tol_m` / `orient_tol_rad`（与训练/eval 同口径，单一来源） |
-| `result_code` | `0` 到位 · `1` 规划超时 · `2` 取消 · `3` 执行超时 |
-| 验证 | 本机 sim 冒烟 3 PASS；NX 真机 `send_goal` → `result=0`（2026-09-11） |
+| 容差来源 | launch 从 `deploy_contract.py` 注入 `pos_tol_m` / `orient_tol_rad` 与球域几何（与训练/eval 同口径，单一来源） |
+| `result_code` | `0` 到位 · `1` 未进入执行（策略未启动 / 目标超出球域）· `2` 取消 · `3` 执行超时 |
+| 验证 | 本机 sim 冒烟 4 PASS（到位 / 执行超时 / 策略未启动 / 域外立即拒绝，2026-09-18）；NX 真机 `send_goal` → `result=0`（2026-09-11） |
 
 > 详细契约 / 工作流见功能包 README §4、§8。
 
@@ -201,7 +202,7 @@ G1D_Arm_isaac_RL_ws/
 
 | 现象 | 根因 / 处置 |
 |------|-------------|
-| 发目标机械臂不动 | 目标不在球域内（安全层忽略）→ 检查半径/角度（见功能包 README §4.4）；或节点/DDS 异常 |
+| 发目标机械臂不动 | 目标不在球域内 → Action 路径会立即返回 `result_code=1`（安全层不执行）；直接 topic 直发则被 `rl_policy_node` 静默忽略。检查半径/角度（见功能包 README §4.4）；或节点/DDS 异常 |
 | Action 卡 `Waiting for an action server...` | DDS 域不一致：launch 与调用方终端必须同域同 RMW |
 | 手发抖 / 偶发震颤 | 见「已知问题」：已回退常量持位版；尚未根治则走策略侧到位冻结方向 |
 | 上电后发远目标动作怪异 | 先初始化准备位再发工作目标（手臂下垂 = 奇异起点） |

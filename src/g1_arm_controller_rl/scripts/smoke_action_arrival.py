@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """arm_move_action_server 到位判定冒烟（开发机 sim，最小可运行检查）。
 
-全程用假 /joint_states（臂不动）+ robot_state_publisher 提供 TF，验证 action 三种结果：
-  T1 目标 = 当前末端位姿           → 期望 SUCCESS (0)          — TF 真实到位 + 连续 3 拍
-  T2 目标 = 当前位姿 + 0.3m          → 先喂一帧轨迹，期望 EXEC_TIMEOUT (3)
-  T3 目标 = 当前位姿，不喂轨迹        → 期望 PLANNING_TIMEOUT (1) — 策略未启动
+全程用假 /joint_states（臂不动）+ robot_state_publisher 提供 TF，验证 action 四种结果：
+  T1 目标 = 当前末端位姿               → 期望 SUCCESS (0)          — TF 真实到位 + 连续 3 拍
+  T2 目标 = 球域内、离末端 >10cm 的点   → 先喂一帧轨迹，期望 EXEC_TIMEOUT (3)
+  T3 目标 = 当前位姿，不喂轨迹          → 期望 PLANNING_TIMEOUT (1) — 策略未启动
+  T4 目标 = 球域外一点                 → 期望 PLANNING_TIMEOUT (1) — 球域预检立即拒绝
+
+T2 的目标刻意用 deploy_contract 的球域采样器取（而非手写坐标）：球域外目标会被
+action server 的预检直接拒成 code=1（T4 用例），手写坐标容易踩到这个边界。
 
 跑法（先 source ROS + 本工作区 install）:
     cd ~/G1D_Arm_isaac_RL_ws
@@ -15,6 +19,7 @@
     python3 src/g1_arm_controller_rl/scripts/smoke_action_arrival.py
 """
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,7 +40,11 @@ JOINTS = [
     'left_elbow_joint', 'left_wrist_roll_joint', 'left_wrist_pitch_joint',
     'left_wrist_yaw_joint',
 ]
-Q_FAKE = [0.3, 0.2, 0.0, 0.9, 0.0, 0.3, 0.0]
+# 假关节位形（臂不动，只为造一条 TF）。约束：由 URDF FK 推出的末端必须落在训练球域
+# 内（否则 T1/T3 的「目标=末端位姿」会被 action server 的球域预检改道成 code=1），
+# 同时保留非平凡姿态以覆盖四元数比较路径。当前值 → EE≈(0.2359, 0.1772, 0.0653)，
+# r=0.305、el=-36.7°、az=18.4°，姿态距单位四元数 ≈79°。脚本会打印实测值兜底。
+Q_FAKE = [-0.246, 0.177, -0.156, 0.086, 0.840, 1.017, -1.177]
 TORSO, EE = 'torso_link', 'left_wrist_yaw_link'
 
 RESULT_LABEL = {0: 'SUCCESS(到位)', 1: 'PLANNING_TIMEOUT', 2: 'CANCELLED',
@@ -85,6 +94,9 @@ def generate_launch_description():
 
 def main():
     from g1_arm_controller_rl.action import ArmMove
+    sys.path.insert(0, _THIS_DIR)          # 与部署侧同一份契约（球域采样/判据）
+    import numpy as np
+    import deploy_contract as dc
 
     rsp_launch = _write_rsp_launch()
     env = dict(os.environ)
@@ -93,15 +105,20 @@ def main():
     srv_log = open('/tmp/smoke_action_server.log', 'w')
     try:
         # ── robot_state_publisher（TF 树）──
+        # start_new_session：ros2 launch / ros2 run 只是包装进程，真节点是其子进程；
+        # 各自建进程组，退出时才能整组杀（否则孤儿节点残留，下次冒烟会撞上两个
+        # action server —— 客户端报 "more than one action server"）。
         rsp = subprocess.Popen(
             ['ros2', 'launch', rsp_launch],
-            stdout=rsp_log, stderr=subprocess.STDOUT, env=env)
+            stdout=rsp_log, stderr=subprocess.STDOUT, env=env,
+            start_new_session=True)
         procs.append(('rsp', rsp))
 
         # ── action server（被测对象，参数用节点默认值）──
         srv = subprocess.Popen(
             ['ros2', 'run', 'g1_arm_controller_rl', 'arm_move_action_server'],
-            stdout=srv_log, stderr=subprocess.STDOUT, env=env)
+            stdout=srv_log, stderr=subprocess.STDOUT, env=env,
+            start_new_session=True)
         procs.append(('action_server', srv))
 
         rclpy.init()
@@ -142,8 +159,11 @@ def main():
             print(f'!! TF 未就绪，冒烟中止: {last_ex}'); return 1
         t = ee_tf.transform.translation
         r = ee_tf.transform.rotation
+        p_ee = np.array([t.x, t.y, t.z])
         print(f"当前末端位姿: pos=({t.x:.4f}, {t.y:.4f}, {t.z:.4f}) "
               f"quat=({r.w:.4f}, {r.x:.4f}, {r.y:.4f}, {r.z:.4f})")
+        print(f"末端在球域内(pad 0.05m): {dc.in_target_shell(p_ee, pad_m=0.05)}"
+              f"  ← T1/T3 目标=末端位姿，须为 True（否则被预检改道成 code=1）")
 
         client = ActionClient(node, ArmMove, '/arm_move')
         if not client.wait_for_server(timeout_sec=15.0):
@@ -197,24 +217,62 @@ def main():
                        feed_traj_after_s=0.5, timeout_s=30.0)
         if out: check('T1 同位置→到位', out[0], 0)
 
-        print('\n=== T2: 目标=当前位姿+0.3m (期望 EXEC_TIMEOUT) ===')
-        out = run_goal('T2 远处 goal', make_goal(t.x + 0.3, t.y, t.z, quat),
-                       feed_traj_after_s=0.5, timeout_s=40.0)
-        if out: check('T2 超容差→执行超时', out[0], 3)
+        print('\n=== T2: 球域内远点 goal (期望 EXEC_TIMEOUT) ===')
+        # 目标须同时满足：① 球域内（域外会被预检直接拒成 code=1，见 T4）；
+        # ② 离末端 >10cm（臂不动 → 永不满足 3cm 容差 → 必 EXEC_TIMEOUT）。
+        rng = np.random.default_rng(0)
+        t2_pos = None
+        for _ in range(1000):
+            cand = dc.sample_sphere_target(rng)
+            if float(np.linalg.norm(cand - p_ee)) > 0.10:
+                t2_pos = cand
+                break
+        if t2_pos is None:
+            print('  [FAIL] 1000 次采样未取到离末端 >10cm 的球域内点')
+            FAIL.append('T2 采样域内远点')
+        else:
+            print(f"  T2 目标: ({t2_pos[0]:.4f}, {t2_pos[1]:.4f}, {t2_pos[2]:.4f})")
+            out = run_goal('T2 远处 goal', make_goal(*t2_pos, quat),
+                           feed_traj_after_s=0.5, timeout_s=40.0)
+            if out: check('T2 超容差→执行超时', out[0], 3)
 
         print('\n=== T3: 目标=当前位姿但不喂轨迹 (期望 PLANNING_TIMEOUT) ===')
         out = run_goal('T3 无策略启动', make_goal(t.x, t.y, t.z, quat),
                        feed_traj_after_s=None, timeout_s=40.0)
         if out: check('T3 策略未启动→规划超时', out[0], 1)
 
+        print('\n=== T4: 目标超出训练球域 (期望 PLANNING_TIMEOUT，且立即返回) ===')
+        # 复刻 2026-09-18 真机踩到的点：半径刚超 pad 外沿（0.4256 > 0.42）。旧行为是
+        # rl_policy_node 静默忽略该目标、机械臂保持旧点，action server 因保持轨迹误判
+        # 「策略已启动」→ 白等满 exec_timeout 才报 code=3。预检后应在收 goal 时即拒。
+        t4_pos = np.array([0.150, 0.500, 0.250])
+        if dc.in_target_shell(t4_pos, pad_m=0.05):
+            print('  [SKIP] 该点已在球域内（契约参数变了？），用例失效')
+        else:
+            out = run_goal('T4 域外 goal', make_goal(*t4_pos, quat),
+                           feed_traj_after_s=None, timeout_s=30.0)
+            if out:
+                check('T4 域外→规划超时', out[0], 1)
+                ok = out[1] < 3.0
+                (PASS if ok else FAIL).append('T4 立即返回(<3s)')
+                print(f"  [{'PASS' if ok else 'FAIL'}] T4 立即返回: {out[1]:.2f}s"
+                      f" (<3s；旧行为需等满 exec_timeout)")
+
     finally:
+        # 整组杀（含真节点子进程），见上面 start_new_session 注释
         for name, p in procs:
-            p.terminate()
-        for p in procs:
             try:
-                p[1].wait(timeout=5)
+                os.killpg(os.getpgid(p.pid), signal.SIGTERM)
             except Exception:
-                p[1].kill()
+                p.terminate()
+        for name, p in procs:
+            try:
+                p.wait(timeout=5)
+            except Exception:
+                try:
+                    os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                except Exception:
+                    p.kill()
         rsp_log.close()
         srv_log.close()
         try:

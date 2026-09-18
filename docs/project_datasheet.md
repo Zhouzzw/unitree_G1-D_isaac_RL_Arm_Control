@@ -206,10 +206,11 @@ Play/eval 从 registry 显式加载 `play_env_cfg_entry_point`，使用 home 初
 |---|---|
 | goal | `target_pose: PoseStamped`，`frame_id=torso_link`；position/orientation 描述 `left_wrist_yaw_link` 本体原点位姿（单位四元数，朝前=w=1） |
 | 到位判定 | 订阅 `/tf` `/tf_static`，自算 `torso_link←left_wrist_yaw_link` 末端位姿 vs 本 goal 目标：**位置 `<3cm` 且姿态 `<5°`（`2·acos\|dot\|`，非单位四元数归一化兜底）连续 3 拍命中**（20Hz 轮询 ≈150ms）才返回成功 |
-| 容差注入 | `pos_tol_m` / `orient_tol_rad` / `torso_frame` / `ee_frame` 由 launch 从 `deploy_contract.py` 注入（单一来源，与训练 `success_bonus`、`eval_reach` 同口径） |
-| `result_code` | `0` 到位 / `1` 规划超时（策略未启动）/ `2` 取消 / `3` 执行超时（策略已启动但超时未到位） |
+| 球域预检 | goal 接收时先按训练球域（含 `ws_pad_m`）自检，域外**不转发** `/target_pose`、立即返回 `1`——否则 `rl_policy_node` 会静默保持旧目标，而它的保持轨迹会让「首帧轨迹=策略已启动」判据误判，只能白等满 `exec_timeout` 才报 `3`（2026-09-18 修） |
+| 容差注入 | `pos_tol_m` / `orient_tol_rad` / `torso_frame` / `ee_frame` / 球域几何由 launch 从 `deploy_contract.py` 注入（单一来源，与训练 `success_bonus`、`eval_reach` 同口径） |
+| `result_code` | `0` 到位 / `1` 未进入执行（策略未启动 或 目标超出球域）/ `2` 取消 / `3` 执行超时（策略已启动但超时未到位） |
 | 口径差异 | 真机「连续 3 拍」与 eval「episode 内首命中即成功」的差异是有意设计：eval 统计成功率，真机防单拍掠过容差球误判 |
-| 验证 | 本机 sim 冒烟：T1 同位置→SUCCESS / T2 超容差→EXEC_TIMEOUT / T3 无轨迹→PLANNING_TIMEOUT；NX 真机 `send_goal` → `result=0`（2026-09-11） |
+| 验证 | 本机 sim 冒烟 4 PASS：T1 同位置→SUCCESS / T2 球域内远点→EXEC_TIMEOUT / T3 无轨迹→PLANNING_TIMEOUT / T4 域外→PLANNING_TIMEOUT（立即，2026-09-18）；NX 真机 `send_goal` → `result=0`（2026-09-11） |
 
 执行层还包含 soft stop：启动时在使能前标定自然下垂 hang 位；SIGINT 时以 0.5rad/s 上限缓降，随后约 2s 将 weight 从 1 降到 0。该功能是安全退出链路，不是 reaching 控制器。
 

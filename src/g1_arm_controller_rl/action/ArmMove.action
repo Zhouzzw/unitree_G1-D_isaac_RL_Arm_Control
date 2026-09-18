@@ -10,7 +10,7 @@
 geometry_msgs/PoseStamped target_pose #目标位置
 ---
 # ---- Result ----
-uint8 result_code  # 0=到位 1=策略未启动(规划超时) 2=取消 3=执行超时未到位
+uint8 result_code  # 0=到位 1=未进入执行(策略未启动 或 目标超出训练球域) 2=取消 3=执行超时未到位
 ---
 # ---- Feedback ----
 float64 placeholder

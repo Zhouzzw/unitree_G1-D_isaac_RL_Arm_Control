@@ -23,7 +23,7 @@
 ### 核心能力
 
 1. **RL 端到端到位**：28 维观测（关节角/速度 + 末端位姿四元数 + 目标位姿四元数）→ onnxruntime 推理 → 7 维 Δq → 关节增量累积 → 50Hz 下发
-2. **球域目标过滤**：目标按「以 shoulder_pitch 为心的厚壳球域」校验（ADR 0003），超域目标被安全层忽略
+2. **球域目标过滤**：目标按「以 shoulder_pitch 为心的厚壳球域」校验（ADR 0003）；Action 路径上超域 goal **立即**返回 `PLANNING_TIMEOUT`（不进入执行），topic 直发则由策略安全层忽略
 3. **安全层**：目标工作空间过滤 + 关节硬限幅 + 命令限速（默认 `velocity_limit_rad_s 3.0`，锚定实测增量语义）
 4. **sim / real 双模式**：同一份代码，`robot_mode` 参数切换；本机 sim 冒烟 / NX 真机走 Unitree SDK2 DDS（需 `-DG1_REAL_ROBOT=ON` 编译）
 5. **软停**：停止时缓降至自然下垂位再失能，**不坠落**
@@ -107,19 +107,21 @@
 
 ### 4.2 Action：`/arm_move`
 
-> RL 链兼容接口：上层发 Action goal（目标位姿）→ server 转发到 `/target_pose` → 策略执行 →
+> RL 链兼容接口：上层发 Action goal（目标位姿）→ **球域预检**（域外目标不转发
+> `/target_pose`，立即返回 `PLANNING_TIMEOUT`）→ server 转发到 `/target_pose` → 策略执行 →
 > **真实位姿到位判定**：TF `torso_link←left_wrist_yaw_link` 取末端位姿，对照本 goal 目标，
 > 位置 <3cm && 姿态 <5°（对齐训练/eval 口径）**连续 3 拍**（20Hz 轮询 ≈150ms）才 succeed——
 > 单拍命中可能只是掠过容差球。已有在途 goal 则 REJECT（不积压）。
 > **09-02 已真机跑通**（`/arm_move`，`g1_arm_controller_rl/action/ArmMove`）；**09-11 到位判定由
-> 时间窗改为真实位姿检测**（本机冒烟 3 场景验证通过：到位 / 执行超时 / 策略未启动）。
+> 时间窗改为真实位姿检测**（本机冒烟 3 场景验证通过：到位 / 执行超时 / 策略未启动）；
+> **09-18 增球域预检**（本机冒烟 4 场景全绿：+ 域外目标立即拒绝）。
 
 ```
 # Goal
 geometry_msgs/PoseStamped target_pose
 ---
 # Result
-uint8 result_code   # 0=到位 / 1=策略未启动(规划超时) / 2=取消 / 3=执行超时未到位（见 action/*.action）
+uint8 result_code   # 0=到位 / 1=未进入执行(策略未启动 或 目标超出训练球域) / 2=取消 / 3=执行超时未到位（见 action/*.action）
 ```
 
 ```bash
@@ -151,7 +153,9 @@ ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
 
 ### 4.4 目标范围与到位标准（ADR 0003 球域，必读）
 
-> 目标**不在球域内会被 `rl_policy_node` 安全层忽略**（机械臂不动）。球域 = 以 **shoulder_pitch 关节**
+> 目标**不在球域内会被拒绝执行**（机械臂不动）：走 Action 时由 `arm_move_action_server` 预检后
+> **立即**返回 `PLANNING_TIMEOUT`（不转发 `/target_pose`）；直接 pub `/target_pose` 时由
+> `rl_policy_node` 安全层忽略（保持上一目标，且无到位反馈）。球域 = 以 **shoulder_pitch 关节**
 > 为心（torso 系 `(0.0039563, 0.10022, 0.24778)`）的**厚壳**，三约束：半径 + 仰角 + 方位角。
 > `ws_pad_m` 把球域**外扩**（默认 0.05 → 半径 [0.11,0.37]→[0.06,0.42]；角度边界按 pad/r 换算，内半径同缩）。
 
@@ -187,8 +191,10 @@ ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
 | `settle_ticks` | int | `3` | 到位需连续命中的拍数（20Hz 轮询，3 拍≈150ms）——防单拍掠过容差球被误判到位 |
 | `planning_timeout` | double | `10.0` | 策略启动超时（策略未运行 / 目标超出训练球域被丢弃时 abort） |
 
-> 到位容差（`pos_tol_m` / `orient_tol_rad`）与坐标系名（`torso_frame` / `ee_frame`）由 launch 从
-> `scripts/deploy_contract.py` 注入（权威单一来源），非 launch 参数；裸跑 action server 时用节点默认值兜底。
+> 到位容差（`pos_tol_m` / `orient_tol_rad`）、坐标系名（`torso_frame` / `ee_frame`）与球域几何
+> （`shell_center` / `shell_r` / `shell_elev` / `shell_az`）由 launch 从 `scripts/deploy_contract.py`
+> 注入（权威单一来源），非 launch 参数；裸跑 action server 时用节点默认值兜底。
+> `ws_pad_m` 为两侧共用参数：`rl_policy_node` 的目标过滤与 action server 的球域预检取同一个值。
 
 ## 6. 关节映射与命令语义（真机 DDS）
 
@@ -268,6 +274,7 @@ ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
 > ⚠️ **RL 部署是「单目标到位」原子模型，流式 2 点轨迹，不是高频伺服多目标积压。** 上层必须**等上一个目标到位后再发下一个**。
 
 - **单臂串行**：同一臂上一次到位完成前不要发新目标（Action 在途 goal 会被 REJECT）
+- **域外目标 fail fast**：goal 超出球域时不转发 `/target_pose`，**立即**返回 `result_code=1`（别再等 `exec_timeout`）
 - **到位判定**：观测 `/joint_states` 计算末端位姿与目标误差；位置<3cm 且 姿态<5° 视为到位
 - **连续目标**：每次新目标下发，`rl_policy_node` 会把积分累积基准重置到当前真机位再追赶，无需人工干预
 - **流式语义**：rl_policy 每帧 2 点替换、robot 逐点消费（同为 50Hz），`robot_interface_node` 在流式替换时跳过 p0（机器人已在彼处）直接从 p1 下发
@@ -296,7 +303,7 @@ ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
 2. **必须发送完整四元数**，无自动朝向兜底；**朝前 = 单位四元数**（不是参考项目的 q_base！）
 3. **先初始化 home/准备位**再下发工作目标（见 8.3），避免下垂奇异起点
 4. **单臂串行调用**，等到位再发下一个（见 8.4）
-5. **目标须在球域内**（见 4.4），超域被安全层忽略；`ws_pad_m` 外扩会同时放宽半径与角度边界
+5. **目标须在球域内**（见 4.4），超域目标被拒绝执行（Action 立即 `code=1`；topic 直发被策略安全层忽略）；`ws_pad_m` 外扩会同时放宽半径与角度边界
 6. **RMW 必须 CycloneDDS**；NX 必须 source 嵌套工作区 install + onnxruntime/SDK2 库路径
 7. **真机需 `-DG1_REAL_ROBOT=ON` 编译**，否则 sim 模式无 DDS 下发
 8. **`velocity_limit_rad_s` 语义与旧项目不同**（锚定实测增量），默认 3.0 才提得起臂
@@ -327,8 +334,9 @@ src/g1_arm_controller_rl/
 ├── scripts/
 │   ├── deploy_contract.py         # ⭐ 契约单一定义源：球域/obs/话题/到位
 │   ├── rl_policy_node.py          # RL 推理节点（onnxruntime，50Hz）
-│   ├── target_publisher.py        # 目标下发调试工具
-│   └── smoke_action_arrival.py    # /arm_move 到位判定冒烟（本机 sim 三场景）
+│   ├── target_publisher.py        # 目标下发调试工具（随机/指定/角点/action 串行）
+│   ├── demo_goals.sh              # 定点序列演示（固定 SEQ 表，--check 先自检球域）
+│   └── smoke_action_arrival.py    # /arm_move 到位判定冒烟（本机 sim 四场景）
 └── urdf/g1_d.urdf                 # 机器人描述
 ```
 
@@ -396,7 +404,7 @@ ros2 topic pub --once /target_pose geometry_msgs/msg/PoseStamped \
    pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
    orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}"
 
-# 方式B：Action 控制（等到位返回 result_code；0=到位 / 1=策略未启动 / 2=取消 / 3=执行超时）
+# 方式B：Action 控制（等到位返回 result_code；0=到位 / 1=未进入执行（策略未启动或目标超出球域）/ 2=取消 / 3=执行超时）
 ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
   "{target_pose: {header: {frame_id: torso_link}, \
    pose: {position: {x: 0.28, y: 0.15, z: 0.20}, \
@@ -409,9 +417,23 @@ ros2 action send_goal /arm_move g1_arm_controller_rl/action/ArmMove \
 ### 14.5 目标下发调试工具
 
 ```bash
-# NX 部署目录脚本：周期性发目标（--rate/--pos/--quat 可选）
-python3 $R/scripts/target_publisher.py --once --pos 0.28 0.15 0.20 --quat 0 0 0 1
+# NX 部署目录脚本：发目标（--random 周期 / --pos 指定 / --action 串行走 action）
+python3 $R/scripts/target_publisher.py --once --pos 0.28 0.15 0.20 --quat 1 0 0 0
+
+# action 模式：串行发 N 个球域随机目标，逐个打印到位结果 + 成功率汇总
+# （等到位才发下一个 = 单臂串行语义；演示录制 / 真机到位率统计用）
+python3 $R/scripts/target_publisher.py --action --count 10
+
+# 定点序列演示（固定 10 点：准备位 → 上下/左右/内外 → 外沿 → 姿态变化 → 回位）
+# 可复现、可上镜；与上面的随机统计互补
+bash $R/scripts/demo_goals.sh --check    # 先自检：每点是否在球域内/姿态角是否超界
+bash $R/scripts/demo_goals.sh            # 跑全部 10 点（等到位结果再发下一个）
+bash $R/scripts/demo_goals.sh 1-5        # 只跑第 1~5 行（试跑 / 分段录制）
 ```
+
+> 改演示点只改 `demo_goals.sh` 里的 `SEQ` 表（每行 `x y z roll° theta°`）；四元数由
+> `deploy_contract.quat_from_rx_rz` 现算，**不要手写四元数**。改完先 `--check`
+> —— 域外点会被 action server 球域预检立即拒成 `result_code=1`（见 §4.4）。
 
 ### 14.6 震颤观测（持位稳定性专项，异常排查用）
 
