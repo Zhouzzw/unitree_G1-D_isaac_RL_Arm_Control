@@ -32,7 +32,8 @@ G1D_Arm_RL_ws/src/g1_arm_controller 复制适配：订阅话题改分臂 `_L`、
 | `deploy_contract.py` | 两边 | 契约常量 + obs 组拼公式（纯 numpy，无 isaaclab/torch） |
 | `policy_export.py` | 训练机 | ckpt → ONNX + 契约 json（免 Kit，秒级） |
 | `rl_policy_node.py` | 机器人 | ROS2 策略节点：obs 组拼 → onnxruntime 推理 → Δq 轨迹 |
-| `target_publisher.py` | 机器人/台架 | 模拟上游发 `/target_pose`（随机/指定/角点序列） |
+| `target_publisher.py` | 机器人/台架 | 模拟上游发 `/target_pose`（随机/指定/角点序列），或 `--action` 串行走 `/arm_move` 并打印到位率汇总 |
+| `demo_goals.sh` | 机器人/台架 | 定点序列演示：固定 SEQ 表逐点串行走 `/arm_move`（`--check` 先校验球域，防域外点被拒） |
 | `test_obs_replication.py` | 训练机 | obs/动作/限位 vs 训练环境逐位对表（守门员） |
 
 ## 操作手册
