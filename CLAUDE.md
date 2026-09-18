@@ -160,3 +160,7 @@ bash scripts/gui_guard.sh -- bash scripts/play.sh --task G1DArm-Reach --num_envs
 - **参考仓库不入库**：`external/` 可重克隆，改 frameworks 应回上游。
 - **许可约定**：本项目 Apache-2.0（根 `LICENSE`）。新增**第一方**源文件须在文件首加 `SPDX-License-Identifier: Apache-2.0`（shebang 脚本标在其后）；**上游衍生文件保留其原许可头，勿改标**（如 `scripts/cloud_patch/*.py` 源自 IsaacLab，为 BSD-3-Clause）。
 - **代码风格**：python 遵循 [pyproject.toml](src/g1d_rl/pyproject.toml) 的 isort/black + flake8 约定（对齐 unitree_rl_lab）。
+- **日志分级（执行层热路径）**：`onControlTimer` / `onPlannedTrajectory` 按 50Hz 触发，「本帧轨迹消费完→保持」
+  这类**常态**日志只能 `RCLCPP_DEBUG`——用 INFO 会按拍刷屏、淹没事件级日志（09-18 执行层 6 处按拍日志已
+  全降 `DEBUG`，含原 1s 节流的 `Accepted`；要确认轨迹是否到达看 `ros2 topic hz /planned_joint_trajectory_L`，
+  或临时给节点加 `--ros-args --log-level debug`）。

@@ -122,8 +122,10 @@ RobotInterfaceNode::RobotInterfaceNode()
 
   RCLCPP_INFO(this->get_logger(),
     "RobotInterfaceNode ready. "
-    "Mode: %s, Arm: %s, Control rate: %.1f Hz, Vel limit: %.2f rad/s",
-    robot_mode_.c_str(), arm_side_.c_str(), control_rate_, velocity_limit_rad_s_);
+    "Mode: %s, Arm: %s, Control rate: %.1f Hz, Vel limit: %.2f rad/s, "
+    "Velocity scale: %s",
+    robot_mode_.c_str(), arm_side_.c_str(), control_rate_, velocity_limit_rad_s_,
+    velocity_scale_enable_ ? "on" : "off");
 }
 
 // ============================================================
@@ -353,7 +355,8 @@ void RobotInterfaceNode::onPlannedTrajectory(
   if (velocity_scale_enable_)
   {
     scaleVelocityToLimit(*const_cast<trajectory_msgs::msg::JointTrajectory*>(msg.get()));
-    RCLCPP_INFO(this->get_logger(),
+    // 本回调按流帧 50Hz 触发，此处只能 DEBUG（INFO 会刷屏）；是否开启该模式由启动日志可见
+    RCLCPP_DEBUG(this->get_logger(),
       "velocity_scale_enable: 轨迹已等比缩放到 ≤%.3f rad/s", velocity_limit_rad_s_);
   }
   if (!checkVelocityLimits(*msg))
@@ -366,7 +369,10 @@ void RobotInterfaceNode::onPlannedTrajectory(
   trajectory_msgs::msg::JointTrajectory interpolated =
     interpolateToControlRate(*msg, control_rate_);
 
-  RCLCPP_INFO_THROTTLE(this->get_logger(),*(this->get_clock()), 1000,
+  // 流式链路按 50Hz 到达，「收到并接受一帧轨迹」是常态而非事件——INFO（哪怕 1s 节流）
+  // 在长时运行/演示里仍是噪声，故降 DEBUG。需要确认轨迹是否到达时用
+  // `ros2 topic hz /planned_joint_trajectory_L`，或临时给本节点加 `--ros-args --log-level debug`。
+  RCLCPP_DEBUG(this->get_logger(),
     "Accepted: %zu joints × %zu pts → interpolated %zu pts",
     msg->joint_names.size(), msg->points.size(), interpolated.points.size());
 
@@ -416,7 +422,9 @@ void RobotInterfaceNode::onControlTimer()
     {
       // 保存最后一帧目标位置，空闲态持续发送防止手臂下垂
       hold_positions_ = active_trajectory_.points.back().positions;
-      RCLCPP_INFO(this->get_logger(), "Trajectory execution complete. Holding position.");
+      // 流式链路下「本帧轨迹消费完 → 进保持」按 50Hz 反复发生，是正常态而非事件，
+      // 用 INFO 会刷屏（每点一条 × 50Hz），只能 DEBUG。
+      RCLCPP_DEBUG(this->get_logger(), "Trajectory execution complete. Holding position.");
       is_executing_ = false;
       readAndPublishJointState();
       return;
@@ -468,7 +476,7 @@ void RobotInterfaceNode::onControlTimer()
   // ── 执行完成 ──
   if (current_traj_index_ >= active_trajectory_.points.size())
   {
-    RCLCPP_INFO(this->get_logger(), "Trajectory execution complete.");
+    RCLCPP_DEBUG(this->get_logger(), "Trajectory execution complete.");  // 同上：按拍常态
     is_executing_ = false;
     return;
   }
@@ -565,7 +573,8 @@ trajectory_msgs::msg::JointTrajectory RobotInterfaceNode::buildControllerTraject
     out.points.push_back(ctrl_pt);
   }
 
-  RCLCPP_INFO(this->get_logger(),
+  // 由 onPlannedTrajectory 按流帧调用（50Hz），只能 DEBUG
+  RCLCPP_DEBUG(this->get_logger(),
     "Controller trajectory: %zu joints × %zu pts",
     out.joint_names.size(), out.points.size());
   return out;
@@ -717,7 +726,8 @@ void RobotInterfaceNode::scaleVelocityToLimit(
         pt.positions[j] = base[j] + (pt.positions[j] - base[j]) / scale;
     }
   }
-  RCLCPP_INFO(this->get_logger(),
+  // 由 onPlannedTrajectory 按流帧调用（50Hz），只能 DEBUG
+  RCLCPP_DEBUG(this->get_logger(),
     "velocity scaled: max=%.3f rad/s → %.3f rad/s (×%.2f)",
     max_vel, velocity_limit_rad_s_, scale);
 }
