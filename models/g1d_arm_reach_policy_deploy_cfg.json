@@ -1,0 +1,86 @@
+{
+  "task": "G1DArm-Reach",
+  "checkpoint": "/home/qskj-2/G1D_Arm_isaac_RL_ws/logs/rsl_rl/G1DArm-Reach/2026-08-29_09-14-34/model_best.pt",
+  "iter": 49600,
+  "network": {
+    "obs_dim": 28,
+    "action_dim": 7,
+    "hidden_dims": [
+      512,
+      256,
+      128
+    ],
+    "activation": "elu"
+  },
+  "control": {
+    "sim_dt_s": 0.005,
+    "decimation": 4,
+    "control_dt_s": 0.02,
+    "dq_max_rad": 0.15
+  },
+  "observation": {
+    "pos_obs_scale": 0.5,
+    "joint_order": [
+      "left_shoulder_pitch_joint",
+      "left_shoulder_roll_joint",
+      "left_shoulder_yaw_joint",
+      "left_elbow_joint",
+      "left_wrist_roll_joint",
+      "left_wrist_pitch_joint",
+      "left_wrist_yaw_joint"
+    ],
+    "q_low_rad": [
+      -3.0892,
+      -1.5882,
+      -2.618,
+      -1.0472,
+      -1.97222,
+      -1.61443,
+      -1.61443
+    ],
+    "q_high_rad": [
+      2.6704,
+      2.2515,
+      2.618,
+      2.0944,
+      1.97222,
+      1.61443,
+      1.61443
+    ]
+  },
+  "frames": {
+    "torso": "torso_link",
+    "ee": "left_wrist_yaw_link",
+    "ee_is_link_origin_no_site_offset": true
+  },
+  "success": {
+    "pos_tol_m": 0.03,
+    "orient_tol_rad": 0.0873
+  },
+  "goal_region": {
+    "shape": "sphere_shell_around_shoulder",
+    "center_torso_m": [
+      0.0039563,
+      0.10022,
+      0.24778
+    ],
+    "r_m": [
+      0.11,
+      0.37
+    ],
+    "elevation_rad": [
+      -1.0472,
+      1.0472
+    ],
+    "azimuth_rad": [
+      -0.52,
+      1.75
+    ],
+    "note": "训练目标采样球域（ADR 0003）；真机手动目标建议落在同域内"
+  },
+  "topics": {
+    "joint_states": "/joint_states",
+    "target_pose": "/target_pose",
+    "trajectory": "/planned_joint_trajectory"
+  }
+}
